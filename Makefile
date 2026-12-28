@@ -1,7 +1,7 @@
 PY ?= .venv/bin/python
 LAKESHORE ?= .venv/bin/lakeshore
 
-.PHONY: venv up down wipe check load truth test test-lab lint
+.PHONY: venv up down wipe check load truth test test-lab lint capture-build capture capture-check capture-crash
 
 venv:
 	python3 -m venv .venv && .venv/bin/pip install -q -e ".[dev]"
@@ -32,3 +32,15 @@ test-lab:
 
 lint:
 	.venv/bin/ruff check .
+
+capture-build:
+	cd capture && go build -o ../bin/capture .
+
+capture: capture-build
+	./bin/capture -out runs/changes.jsonl
+
+capture-check:
+	$(LAKESHORE) capture-check
+
+capture-crash: capture-build
+	./scripts/capture-crash.sh

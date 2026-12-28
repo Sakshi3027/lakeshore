@@ -54,7 +54,7 @@ def check_catalog(lab: Lab) -> Check:
 
 
 def check_kafka(lab: Lab) -> Check:
-    meta = AdminClient({"bootstrap.servers": lab.kafka}).list_topics(timeout=5)
+    meta = AdminClient({"bootstrap.servers": lab.kafka, "log_level": 0}).list_topics(timeout=5)
     return Check("kafka", bool(meta.brokers), f"{len(meta.brokers)} broker, {len(meta.topics)} topics")
 
 

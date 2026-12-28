@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from . import lab, loadgen, verify
+from . import capturecheck, lab, loadgen, verify
 from .config import Lab
 
 
@@ -45,6 +45,30 @@ def cmd_truth(args) -> int:
     return 0 if diff.ok else 1
 
 
+def cmd_capture_check(args) -> int:
+    rep = capturecheck.check_files(args.changes, args.truth, resolve=verify.resolver(Lab().source_dsn))
+    print(rep.report())
+    print("capture matches the truth log" if rep.ok else "capture and truth DISAGREE")
+    return 0 if rep.ok else 1
+
+
+def cmd_slots(args) -> int:
+    import psycopg
+
+    with psycopg.connect(Lab().source_dsn, autocommit=True) as conn, conn.cursor() as cur:
+        if args.drop:
+            cur.execute("select pg_drop_replication_slot(slot_name) from pg_replication_slots where slot_name = %s",
+                        (args.drop,))
+            print(f"dropped {args.drop}" if cur.rowcount else f"no slot {args.drop}")
+            return 0
+        cur.execute("""select slot_name, active, confirmed_flush_lsn::text,
+                              pg_size_pretty(pg_wal_lsn_diff(pg_current_wal_lsn(), confirmed_flush_lsn))
+                       from pg_replication_slots order by slot_name""")
+        for name, active, confirmed, behind in cur.fetchall():
+            print(f"{name:<12} {'active' if active else 'idle':<7} confirmed {confirmed:<12} {behind} behind")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="lakeshore")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -74,6 +98,15 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("truth", help="replay the truth log and compare it with the source")
     s.add_argument("--truth", default="runs/truth.jsonl")
     s.set_defaults(fn=cmd_truth)
+
+    s = sub.add_parser("capture-check", help="compare captured transactions with the truth log")
+    s.add_argument("--changes", default="runs/changes.jsonl")
+    s.add_argument("--truth", default="runs/truth.jsonl")
+    s.set_defaults(fn=cmd_capture_check)
+
+    s = sub.add_parser("slots", help="replication slots and how far behind each is")
+    s.add_argument("--drop", metavar="NAME", help="drop a slot so postgres stops keeping wal for it")
+    s.set_defaults(fn=cmd_slots)
 
     args = p.parse_args(argv)
     return args.fn(args)

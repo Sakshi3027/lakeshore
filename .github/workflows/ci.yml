@@ -16,15 +16,31 @@ jobs:
       - run: ruff check .
       - run: pytest -q
 
+  capture:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: capture/go.mod
+          cache-dependency-path: capture/go.sum
+      - run: test -z "$(gofmt -l capture)"
+      - run: cd capture && go vet ./... && go test ./...
+
   lab:
     runs-on: ubuntu-latest
-    needs: unit
+    needs: [unit, capture]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - run: pip install -e ".[dev]"
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: capture/go.mod
+          cache-dependency-path: capture/go.sum
+      - run: make capture-build
       - name: start the lab
         run: lakeshore up --timeout 300
       - name: traffic with every schema change
@@ -37,6 +53,8 @@ jobs:
           wait $! || true
       - name: the truth log must replay to exactly what is in postgres
         run: lakeshore truth --truth runs/ci.jsonl
+      - name: capture through two hard kills, checked against the truth log
+        run: LAKESHORE=lakeshore ./scripts/capture-crash.sh
       - run: pytest -q -m lab
       - if: always()
         run: docker compose -f lab/compose.yaml logs --tail 80 s3 kafka source

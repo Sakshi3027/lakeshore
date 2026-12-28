@@ -1,0 +1,117 @@
+"""Check what capture read from the WAL against the truth log, transaction by transaction.
+
+Each source transaction must be captured exactly once, in commit order, with the same
+changes in the same order and the same values. Large values Postgres didn't resend are
+allowed only where capture had no way to know them, and are counted.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from . import truth
+from .values import normal
+
+UNCHANGED = {"$unchanged": True}
+
+
+@dataclass
+class CaptureReport:
+    expected: int = 0
+    captured: int = 0
+    missing: list[int] = field(default_factory=list)       # truth seqs never captured
+    duplicated: list[int] = field(default_factory=list)    # xids captured more than once
+    unknown: list[int] = field(default_factory=list)       # captured xids the truth log doesn't have
+    out_of_order: list[int] = field(default_factory=list)  # truth seqs captured after a later one
+    wrong: list[tuple[int, str]] = field(default_factory=list)
+    unresolved: int = 0                                    # values left as "unchanged"
+    changes: int = 0
+
+    @property
+    def ok(self) -> bool:
+        return not (self.missing or self.duplicated or self.unknown or self.out_of_order or self.wrong)
+
+    def report(self, limit: int = 5) -> str:
+        lines = [
+            f"transactions  expected {self.expected}, captured {self.captured}, changes {self.changes}",
+            f"missing       {len(self.missing)}",
+            f"duplicated    {len(self.duplicated)}",
+            f"unknown       {len(self.unknown)}",
+            f"out of order  {len(self.out_of_order)}",
+            f"wrong values  {len(self.wrong)}",
+            f"left unchanged-marked {self.unresolved}",
+        ]
+        for seq, why in self.wrong[:limit]:
+            lines.append(f"    seq {seq}: {why}")
+        for seq in self.missing[:limit]:
+            lines.append(f"    missing seq {seq}")
+        return "\n".join(lines)
+
+
+def load_captured(path: str | Path) -> list[dict]:
+    out = []
+    with Path(path).open(encoding="utf-8") as f:
+        for raw in f:
+            if raw.endswith("\n"):
+                out.append(json.loads(raw))
+    return out
+
+
+def _cmp(captured: dict, expected: dict) -> tuple[dict, int]:
+    """Captured row with unchanged markers swapped for the expected value, and how many there were."""
+    filled, n = {}, 0
+    for k, v in captured.items():
+        if v == UNCHANGED:
+            filled[k] = expected.get(k)
+            n += 1
+        else:
+            filled[k] = v
+    return filled, n
+
+
+def check(captured_path: str | Path, txns: list[dict]) -> CaptureReport:
+    rep = CaptureReport()
+    wanted = {t["xid"] & 0xFFFFFFFF: t for t in txns if "ops" in t}
+    rep.expected = len(wanted)
+    seen: set[int] = set()
+    last_seq = 0
+    for cap in load_captured(captured_path):
+        rep.captured += 1
+        rep.changes += len(cap["changes"])
+        xid = cap["xid"]
+        if xid in seen:
+            rep.duplicated.append(xid)
+            continue
+        seen.add(xid)
+        exp = wanted.get(xid)
+        if exp is None:
+            rep.unknown.append(xid)
+            continue
+        if exp["seq"] < last_seq:
+            rep.out_of_order.append(exp["seq"])
+        last_seq = max(last_seq, exp["seq"])
+        if len(cap["changes"]) != len(exp["ops"]):
+            rep.wrong.append((exp["seq"], f"{len(cap['changes'])} changes, expected {len(exp['ops'])}"))
+            continue
+        for i, (c, e) in enumerate(zip(cap["changes"], exp["ops"], strict=True)):
+            if (c["op"], c["table"]) != (e["op"], e["table"]):
+                rep.wrong.append((exp["seq"], f"change {i}: {c['op']} {c['table']}, expected {e['op']} {e['table']}"))
+                break
+            key = e.get("key") or {k: e["row"][k] for k in c["key"]}
+            if normal(c["key"]) != normal(key):
+                rep.wrong.append((exp["seq"], f"change {i}: key {c['key']} expected {key}"))
+                break
+            row, n = _cmp(c["row"], e["row"])
+            rep.unresolved += n
+            if normal(row) != normal(e["row"]):
+                cols = sorted(k for k in set(row) | set(e["row"]) if normal(row.get(k)) != normal(e["row"].get(k)))
+                rep.wrong.append((exp["seq"], f"change {i} on {e['table']}: columns {cols} differ"))
+                break
+    rep.missing = sorted(t["seq"] for x, t in wanted.items() if x not in seen)
+    return rep
+
+
+def check_files(captured_path: str, truth_path: str, resolve=None) -> CaptureReport:
+    return check(captured_path, truth.read(truth_path, resolve=resolve))
