@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from . import capturecheck, lab, loadgen, verify
+from . import capturecheck, lab, loadgen, topics, truth, verify
 from .config import Lab
 
 
@@ -46,7 +46,18 @@ def cmd_truth(args) -> int:
 
 
 def cmd_capture_check(args) -> int:
-    rep = capturecheck.check_files(args.changes, args.truth, resolve=verify.resolver(Lab().source_dsn))
+    lab_ = Lab()
+    expected = truth.read(args.truth, resolve=verify.resolver(lab_.source_dsn))
+    if args.kafka:
+        read = topics.assemble(topics.read_all(lab_.kafka, args.prefix), schema_topic=f"{args.prefix}._schemas")
+        print(f"kafka         {read.messages} messages, {read.repeats} repeats dropped, "
+              f"{len(read.incomplete)} incomplete transactions")
+        rep = capturecheck.check(read.txns, expected)
+        if read.incomplete:
+            print(f"incomplete transactions at {read.incomplete[:5]}")
+            rep.wrong.append((0, f"{len(read.incomplete)} transactions only partly in kafka"))
+    else:
+        rep = capturecheck.check(args.changes, expected)
     print(rep.report())
     print("capture matches the truth log" if rep.ok else "capture and truth DISAGREE")
     return 0 if rep.ok else 1
@@ -66,6 +77,22 @@ def cmd_slots(args) -> int:
                        from pg_replication_slots order by slot_name""")
         for name, active, confirmed, behind in cur.fetchall():
             print(f"{name:<12} {'active' if active else 'idle':<7} confirmed {confirmed:<12} {behind} behind")
+    return 0
+
+
+def cmd_topics(args) -> int:
+    from confluent_kafka.admin import AdminClient
+
+    admin = AdminClient({"bootstrap.servers": Lab().kafka, "log_level": 0})
+    names = sorted(t for t in admin.list_topics(timeout=10).topics if t.startswith(args.prefix + "."))
+    if args.reset:
+        if names:
+            for name, fut in admin.delete_topics(names, operation_timeout=30).items():
+                fut.result()
+                print(f"deleted {name}")
+        return 0
+    for name in names:
+        print(name)
     return 0
 
 
@@ -101,12 +128,19 @@ def main(argv: list[str] | None = None) -> int:
 
     s = sub.add_parser("capture-check", help="compare captured transactions with the truth log")
     s.add_argument("--changes", default="runs/changes.jsonl")
+    s.add_argument("--kafka", action="store_true", help="read the change topics instead of a file")
+    s.add_argument("--prefix", default="shop")
     s.add_argument("--truth", default="runs/truth.jsonl")
     s.set_defaults(fn=cmd_capture_check)
 
     s = sub.add_parser("slots", help="replication slots and how far behind each is")
     s.add_argument("--drop", metavar="NAME", help="drop a slot so postgres stops keeping wal for it")
     s.set_defaults(fn=cmd_slots)
+
+    s = sub.add_parser("topics", help="list or delete the change topics")
+    s.add_argument("--prefix", default="shop")
+    s.add_argument("--reset", action="store_true", help="delete every <prefix>.* topic")
+    s.set_defaults(fn=cmd_topics)
 
     args = p.parse_args(argv)
     return args.fn(args)

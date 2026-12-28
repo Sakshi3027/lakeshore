@@ -4,6 +4,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 LAKESHORE=${LAKESHORE:-.venv/bin/lakeshore}
+if [ "${FRESH:-0}" = 1 ]; then
+  # Start from an empty source so the run goes through every schema change.
+  $LAKESHORE down --wipe >/dev/null 2>&1
+  $LAKESHORE up >/dev/null
+fi
 out=runs/crash
 rm -rf "$out" && mkdir -p "$out"
 # A fresh slot starts at the current position, so it sees exactly this run's traffic.

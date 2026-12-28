@@ -71,13 +71,13 @@ def _cmp(captured: dict, expected: dict) -> tuple[dict, int]:
     return filled, n
 
 
-def check(captured_path: str | Path, txns: list[dict]) -> CaptureReport:
+def check(captured: str | Path | list[dict], txns: list[dict]) -> CaptureReport:
     rep = CaptureReport()
     wanted = {t["xid"] & 0xFFFFFFFF: t for t in txns if "ops" in t}
     rep.expected = len(wanted)
     seen: set[int] = set()
     last_seq = 0
-    for cap in load_captured(captured_path):
+    for cap in captured if isinstance(captured, list) else load_captured(captured):
         rep.captured += 1
         rep.changes += len(cap["changes"])
         xid = cap["xid"]

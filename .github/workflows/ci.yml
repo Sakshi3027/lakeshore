@@ -54,7 +54,9 @@ jobs:
       - name: the truth log must replay to exactly what is in postgres
         run: lakeshore truth --truth runs/ci.jsonl
       - name: capture through two hard kills, checked against the truth log
-        run: LAKESHORE=lakeshore ./scripts/capture-crash.sh
+        run: FRESH=1 LAKESHORE=lakeshore ./scripts/capture-crash.sh
+      - name: capture into kafka through kills and a broker restart
+        run: FRESH=1 LAKESHORE=lakeshore ./scripts/kafka-crash.sh
       - run: pytest -q -m lab
       - if: always()
         run: docker compose -f lab/compose.yaml logs --tail 80 s3 kafka source
