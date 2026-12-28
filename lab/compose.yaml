@@ -76,7 +76,8 @@ services:
       - ./s3/s3.json:/etc/lakeshore/s3.json:ro
       - s3-data:/data
     healthcheck:
-      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:8333/healthz || exit 1"]
+      # The port being open is enough here; `lakeshore up` then proves a real write works.
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 8333"]
       interval: 3s
       retries: 40
 

@@ -39,4 +39,4 @@ jobs:
       - name: the truth log must replay to exactly what is in postgres
         run: lakeshore truth --truth runs/ci.jsonl
       - if: always()
-        run: docker compose -f lab/compose.yaml logs --tail 50
+        run: docker compose -f lab/compose.yaml logs --tail 80 s3 kafka source
