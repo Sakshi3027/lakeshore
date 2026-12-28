@@ -34,7 +34,12 @@ def cmd_load(args) -> int:
 
 
 def cmd_truth(args) -> int:
-    diff = verify.truth_against_source(args.truth, Lab().source_dsn)
+    try:
+        diff = verify.truth_against_source(args.truth, Lab().source_dsn)
+    except ValueError as exc:
+        print(f"the truth log can't be replayed: {exc}")
+        print("a truth log covers the source from empty; `lakeshore down --wipe` starts both over")
+        return 1
     print(diff.report())
     print("truth log matches the source" if diff.ok else "truth log and source DISAGREE")
     return 0 if diff.ok else 1

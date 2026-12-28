@@ -27,7 +27,6 @@ jobs:
       - run: pip install -e ".[dev]"
       - name: start the lab
         run: lakeshore up --timeout 300
-      - run: pytest -q -m lab
       - name: traffic with every schema change
         run: lakeshore load --txns 2000 --rate 300 --ddl-every 300 --truth runs/ci.jsonl --quiet
       - name: kill the generator mid-run
@@ -38,5 +37,6 @@ jobs:
           wait $! || true
       - name: the truth log must replay to exactly what is in postgres
         run: lakeshore truth --truth runs/ci.jsonl
+      - run: pytest -q -m lab
       - if: always()
         run: docker compose -f lab/compose.yaml logs --tail 80 s3 kafka source
