@@ -1,0 +1,9 @@
+{
+  "identities": [
+    {
+      "name": "lakeshore",
+      "credentials": [{ "accessKey": "lakeshore", "secretKey": "lakeshore-local" }],
+      "actions": ["Admin", "Read", "Write", "List", "Tagging"]
+    }
+  ]
+}
