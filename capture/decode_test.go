@@ -120,3 +120,34 @@ func splitLines(b []byte) []string {
 	}
 	return out
 }
+
+func TestSplitRekeyAndCounts(t *testing.T) {
+	cols := []Column{{Name: "id", Type: oidInt8}, {Name: "amount", Type: oidNumeric}}
+	txn := &Txn{End: 10, Changes: []Change{
+		{Table: "payments", Op: "update", Key: map[string]any{"id": int64(1)},
+			Row: map[string]any{"id": int64(9), "amount": "5"}, Before: map[string]any{"id": int64(1), "amount": "5"}, Columns: cols},
+		{Table: "payments", Op: "update", Key: map[string]any{"id": int64(9)},
+			Row: map[string]any{"id": int64(9), "amount": "6"}, Columns: cols},
+	}}
+	msgs := Split(txn)
+	if len(msgs) != 3 {
+		t.Fatalf("%d messages, want 3", len(msgs))
+	}
+	if msgs[0].Op != "delete" || msgs[0].Key["id"] != int64(1) || msgs[1].Op != "insert" || msgs[1].Key["id"] != int64(9) {
+		t.Fatalf("rekey not split into delete old + insert new: %+v", msgs[:2])
+	}
+	if msgs[0].Seq != 0 || msgs[1].Seq != 0 || msgs[1].Part != 1 || msgs[2].Seq != 1 {
+		t.Fatal("positions wrong")
+	}
+	for _, m := range msgs {
+		if m.Count != 3 || m.End != 10 {
+			t.Fatal("every message must carry the transaction's size and end")
+		}
+	}
+	if string(stableKey(map[string]any{"b": 2, "a": 1})) != "[1,2]" {
+		t.Fatal("key encoding must not depend on map order")
+	}
+	if SchemaID("payments", cols) == SchemaID("payments", cols[:1]) {
+		t.Fatal("schema id must change with the columns")
+	}
+}

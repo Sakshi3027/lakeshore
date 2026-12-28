@@ -25,6 +25,11 @@ type config struct {
 	slot        string
 	publication string
 	out         string
+	sink        string
+	brokers     string
+	prefix      string
+	partitions  int
+	kafkaWait   time.Duration
 	batch       int
 	flushEvery  time.Duration
 	statusEvery time.Duration
@@ -35,7 +40,12 @@ func main() {
 	flag.StringVar(&c.dsn, "dsn", "postgres://shop:shop@localhost:15432/shop", "source database")
 	flag.StringVar(&c.slot, "slot", "lakeshore", "replication slot, created if missing")
 	flag.StringVar(&c.publication, "publication", "lakeshore", "publication to read")
+	flag.StringVar(&c.sink, "sink", "file", "where transactions go: file or kafka")
 	flag.StringVar(&c.out, "out", "runs/changes.jsonl", "file sink path")
+	flag.StringVar(&c.brokers, "brokers", "localhost:19092", "kafka brokers, comma separated")
+	flag.StringVar(&c.prefix, "prefix", "shop", "kafka topics are <prefix>.<table>")
+	flag.IntVar(&c.partitions, "partitions", 3, "partitions for new table topics")
+	flag.DurationVar(&c.kafkaWait, "kafka-timeout", time.Minute, "give up on a flush kafka hasn't acknowledged by then")
 	flag.IntVar(&c.batch, "batch", 500, "flush after this many transactions")
 	flag.DurationVar(&c.flushEvery, "flush-every", 200*time.Millisecond, "flush at least this often")
 	flag.DurationVar(&c.statusEvery, "status-every", 5*time.Second, "report progress to postgres this often")
@@ -44,7 +54,17 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	sink, err := OpenFileSink(c.out)
+	var sink Sink
+	var err error
+	switch c.sink {
+	case "file":
+		sink, err = OpenFileSink(c.out)
+	case "kafka":
+		sink, err = OpenKafkaSink(ctx, c.brokers, c.prefix, int32(c.partitions), c.kafkaWait)
+		c.out = "kafka " + c.brokers
+	default:
+		err = fmt.Errorf("unknown sink %q", c.sink)
+	}
 	if err != nil {
 		log.Fatalf("open sink: %v", err)
 	}
@@ -297,7 +317,8 @@ func (c *capturer) flush() error {
 	}
 	c.unsynced = 0
 	c.flushed = time.Now()
-	return nil
+	// Confirm right away: the less Postgres has to resend after a crash, the fewer repeats.
+	return c.status(false)
 }
 
 // status tells Postgres how far we are durable. Postgres may then recycle WAL before it.
