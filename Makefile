@@ -1,7 +1,7 @@
 PY ?= .venv/bin/python
 LAKESHORE ?= .venv/bin/lakeshore
 
-.PHONY: venv up down wipe check load truth test test-lab lint capture-build capture capture-check capture-crash capture-kafka kafka-crash write lake-check lake-crash mirror mirror-check verify chaos maintain query
+.PHONY: venv up down wipe check load truth test test-lab lint capture-build capture capture-check capture-crash capture-kafka kafka-crash write lake-check lake-crash mirror mirror-check verify chaos maintain query status dashboard
 
 venv:
 	python3 -m venv .venv && .venv/bin/pip install -q -e ".[dev]"
@@ -77,3 +77,9 @@ maintain:
 
 query:
 	$(LAKESHORE) query "$(SQL)"
+
+status:
+	$(LAKESHORE) status
+
+dashboard:
+	$(LAKESHORE) dashboard --run runs/chaos/seed-1.json --out docs/dashboard

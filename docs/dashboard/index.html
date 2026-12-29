@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>lakeshore chaos run, seed 1</title>
+<style>
+.viz-root {
+  color-scheme: light;
+  --surface-1: #ffffff; --surface-2: #f6f6f4; --text-primary: #191919; --text-secondary: #666666;
+  --grid: #e6e6e3; --axis: #b8b8b4; --fault: #8a8a86;
+  --series-1: #257de0; --series-2: #f47230;
+  --good: #008a17; --critical: #d42f2f;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) .viz-root {
+    color-scheme: dark;
+    --surface-1: #191919; --surface-2: #222220; --text-primary: #efefef; --text-secondary: #9c9c9c;
+    --grid: #2e2e2c; --axis: #4a4a47; --fault: #7a7a76;
+    --series-1: #338ced; --series-2: #e76624; --good: #0aac23; --critical: #eb6263;
+  }
+}
+:root[data-theme="dark"] .viz-root {
+  color-scheme: dark;
+  --surface-1: #191919; --surface-2: #222220; --text-primary: #efefef; --text-secondary: #9c9c9c;
+  --grid: #2e2e2c; --axis: #4a4a47; --fault: #7a7a76;
+  --series-1: #338ced; --series-2: #e76624; --good: #0aac23; --critical: #eb6263;
+}
+body { margin: 0; background: var(--surface-1); }
+.viz-root { background: var(--surface-1); color: var(--text-primary); font: 14px/1.5 system-ui, -apple-system,
+  "Segoe UI", sans-serif; max-width: 980px; margin: 0 auto; padding: 32px 24px 48px; }
+h1 { font-size: 22px; font-weight: 600; margin: 0 0 4px; }
+.sub { color: var(--text-secondary); margin: 0 0 24px; }
+.tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 28px; }
+.tile { background: var(--surface-2); border-radius: 10px; padding: 14px 16px; }
+.tile .k { color: var(--text-secondary); font-size: 12px; }
+.tile .v { font-size: 24px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.tile .v.ok::before { content: "\2713  "; color: var(--good); }
+.tile .v.bad::before { content: "\2717  "; color: var(--critical); }
+.chart { margin-bottom: 8px; position: relative; }
+.chart h2 { font-size: 14px; font-weight: 600; margin: 0; }
+.chart p { color: var(--text-secondary); font-size: 12px; margin: 0 0 4px; }
+.legend { display: flex; gap: 16px; font-size: 12px; color: var(--text-secondary); margin: 2px 0 0; }
+.legend i { display: inline-block; width: 14px; height: 2px; vertical-align: middle; margin-right: 6px; }
+svg text { fill: var(--text-secondary); font-size: 11px; font-variant-numeric: tabular-nums; }
+.tip { position: absolute; pointer-events: none; background: var(--surface-1); border: 1px solid var(--grid);
+  border-radius: 8px; padding: 6px 10px; font-size: 12px; box-shadow: 0 2px 8px rgba(0,0,0,.12);
+  white-space: nowrap; display: none; z-index: 2; }
+.tip b { font-weight: 600; }
+.faults { font-size: 12px; color: var(--text-secondary); columns: 3; margin: 20px 0; padding: 0; list-style: none; }
+.faults b { color: var(--text-primary); font-variant-numeric: tabular-nums; }
+details { margin-top: 20px; font-size: 12px; }
+table { border-collapse: collapse; margin-top: 8px; font-variant-numeric: tabular-nums; }
+td, th { padding: 2px 10px; text-align: right; border-bottom: 1px solid var(--grid); }
+th { color: var(--text-secondary); font-weight: 500; }
+.promises { font-size: 13px; margin: 24px 0 0; padding: 0; list-style: none; }
+.promises li { padding: 3px 0; }
+.promises .ok { color: var(--good); } .promises .bad { color: var(--critical); }
+</style>
+</head>
+<body>
+<div class="viz-root">
+<h1>Chaos run, seed 1</h1>
+<p class="sub">Traffic with schema changes ran through Postgres, capture, Kafka, the lake writer and the mirrors while
+the faults below hit them. Dashed lines mark each fault; gaps are moments a part could not be reached.</p>
+<div class="tiles" id="tiles"></div>
+<div id="charts"></div>
+<ol class="faults" id="faults"></ol>
+<ul class="promises" id="promises"></ul>
+<details><summary>Every sample as a table</summary><div id="table"></div></details>
+</div>
+<script>
+const RUN = {"seed":1,"started":"2026-12-29T04:53:22+00:00","traffic_seconds":60,"faults":[{"at":6.7,"kind":"restart-kafka","t":9.7},{"at":10.1,"kind":"restart-source","t":13.1},{"at":15.7,"kind":"restart-catalog","t":23.2},{"at":24.2,"kind":"writer-dies-before-commit","t":27.2},{"at":28.6,"kind":"kill-load","t":31.6},{"at":35.5,"kind":"kill-capture","t":38.5},{"at":38.7,"kind":"pause-storage","t":41.7},{"at":46.0,"kind":"kill-writer","t":49.0},{"at":52.7,"kind":"kill-mirror","t":55.7}],"starts":{"capture":3,"writer":5,"mirror":4,"maintain":1,"load":9},"catch_up_seconds":3.5,"ok":true,"promises":[{"name":"nothing lost","ok":true,"detail":"3537 of 3537 transactions in the changelog, 0 missing, 0 with wrong changes","facts":{"missing":[],"wrong":[]}},{"name":"nothing doubled","ok":true,"detail":"5308 changes, 0 written twice, 0 the source never made","facts":{"doubled":0}},{"name":"order per row","ok":true,"detail":"2365 rows followed, 0 out of order","facts":{"out_of_order":[]}},{"name":"transactions whole","ok":true,"detail":"3537 transactions, 0 split across lake commits","facts":{"split":[]}},{"name":"kafka has everything","ok":true,"detail":"5423 messages, 0 repeats (allowed, readers drop them), 0 transactions missing, 0 incomplete","facts":{}},{"name":"mirror equals source","ok":true,"detail":"customers 345, orders 811, payments 640 rows equal the truth replay","facts":{"report":""}},{"name":"mirror equals postgres","ok":true,"detail":"every row equals Postgres right now","facts":{}},{"name":"schema changes flow","ok":true,"detail":"4 schema changes in the mirrors","facts":{}},{"name":"time travel","ok":true,"detail":"18 past mirror snapshots equal the replay up to what they applied","facts":{}}],"traffic_end":61.7,"samples":[{"t":0.01,"slot_kb":null,"writer_lag":0,"fresh":{},"unreachable":["capture"]},{"t":1.03,"slot_kb":0.0,"writer_lag":0,"fresh":{},"unreachable":[]},{"t":2.03,"slot_kb":0.0,"writer_lag":0,"fresh":{},"unreachable":[]},{"t":3.03,"slot_kb":0.0,"writer_lag":0,"fresh":{},"unreachable":[]},{"t":4.03,"slot_kb":13.8,"writer_lag":1,"fresh":{"changelog":null},"unreachable":[]},{"t":5.03,"slot_kb":6.4,"writer_lag":137,"fresh":{"changelog":null},"unreachable":[]},{"t":6.03,"slot_kb":1.8,"writer_lag":277,"fresh":{"changelog":null},"unreachable":[]},{"t":7.03,"slot_kb":10.5,"writer_lag":411,"fresh":{"changelog":null},"unreachable":[]},{"t":8.03,"slot_kb":5.9,"writer_lag":513,"fresh":{"changelog":null},"unreachable":[]},{"t":9.03,"slot_kb":2.3,"writer_lag":643,"fresh":{"changelog":null},"unreachable":[]},{"t":10.03,"slot_kb":12.6,"writer_lag":null,"fresh":{"changelog":null},"unreachable":["kafka"]},{"t":11.03,"slot_kb":359.4,"writer_lag":null,"fresh":{"changelog":null},"unreachable":["kafka"]},{"t":13.06,"slot_kb":466.0,"writer_lag":null,"fresh":{"changelog":null},"unreachable":["kafka"]},{"t":15.13,"slot_kb":null,"writer_lag":null,"fresh":{},"unreachable":["source","kafka"]},{"t":17.15,"slot_kb":null,"writer_lag":null,"fresh":{},"unreachable":["source","kafka"]},{"t":19.17,"slot_kb":null,"writer_lag":null,"fresh":{},"unreachable":["source","kafka"]},{"t":20.17,"slot_kb":null,"writer_lag":745,"fresh":{},"unreachable":["source"]},{"t":21.17,"slot_kb":null,"writer_lag":745,"fresh":{},"unreachable":["source"]},{"t":22.17,"slot_kb":null,"writer_lag":745,"fresh":{},"unreachable":["source"]},{"t":23.17,"slot_kb":null,"writer_lag":1168,"fresh":{},"unreachable":["source","capture"]},{"t":24.17,"slot_kb":0.1,"writer_lag":null,"fresh":{},"unreachable":["kafka"]},{"t":25.17,"slot_kb":4.9,"writer_lag":1271,"fresh":{"changelog":null},"unreachable":[]},{"t":26.17,"slot_kb":1.1,"writer_lag":1408,"fresh":{"changelog":null},"unreachable":[]},{"t":27.18,"slot_kb":11.8,"writer_lag":47,"fresh":{"changelog":0.361},"unreachable":[]},{"t":28.18,"slot_kb":1.1,"writer_lag":183,"fresh":{"changelog":1.375,"customers":1.375,"orders":1.375,"payments":1.375},"unreachable":[]},{"t":29.18,"slot_kb":11.1,"writer_lag":301,"fresh":{"changelog":2.374,"customers":2.374,"orders":2.374,"payments":2.374},"unreachable":[]},{"t":30.18,"slot_kb":5.2,"writer_lag":53,"fresh":{"changelog":0.549,"customers":3.373,"orders":3.373,"payments":3.373},"unreachable":[]},{"t":31.18,"slot_kb":4.2,"writer_lag":190,"fresh":{"changelog":1.55,"customers":1.55,"orders":1.55,"payments":1.55},"unreachable":[]},{"t":32.18,"slot_kb":0.0,"writer_lag":238,"fresh":{"changelog":1.963,"customers":1.963,"orders":1.963,"payments":1.963},"unreachable":[]},{"t":33.18,"slot_kb":8.7,"writer_lag":25,"fresh":{"changelog":0.349,"customers":3.557,"orders":3.557,"payments":3.557},"unreachable":[]},{"t":34.18,"slot_kb":14.4,"writer_lag":91,"fresh":{"changelog":0.725,"customers":4.546,"orders":4.546,"payments":4.546},"unreachable":[]},{"t":35.18,"slot_kb":5.1,"writer_lag":130,"fresh":{"changelog":1.031,"customers":1.756,"orders":1.756,"payments":5.577},"unreachable":[]},{"t":36.18,"slot_kb":6.3,"writer_lag":23,"fresh":{"changelog":0.363,"customers":2.723,"orders":2.723,"payments":2.723},"unreachable":[]},{"t":37.18,"slot_kb":4.3,"writer_lag":84,"fresh":{"changelog":0.713,"customers":1.376,"orders":3.736,"payments":3.736},"unreachable":[]},{"t":38.18,"slot_kb":14.7,"writer_lag":131,"fresh":{"changelog":1.06,"customers":2.363,"orders":2.363,"payments":2.363},"unreachable":[]},{"t":39.18,"slot_kb":38.6,"writer_lag":0,"fresh":{"changelog":0.0,"customers":3.379,"orders":3.379,"payments":3.379},"unreachable":["capture"]},{"t":40.18,"slot_kb":9.4,"writer_lag":42,"fresh":{"changelog":0.451,"customers":1.763,"orders":1.763,"payments":1.763},"unreachable":[]},{"t":41.18,"slot_kb":8.3,"writer_lag":82,"fresh":{"changelog":0.8,"customers":0.8,"orders":2.762,"payments":2.762},"unreachable":[]},{"t":42.18,"slot_kb":4.5,"writer_lag":718,"fresh":{"changelog":1.153,"customers":1.79,"orders":1.79,"payments":1.79},"unreachable":[]},{"t":47.11,"slot_kb":11.5,"writer_lag":744,"fresh":{"changelog":5.456,"customers":6.744,"orders":6.744,"payments":6.744},"unreachable":[]},{"t":48.11,"slot_kb":3.3,"writer_lag":44,"fresh":{"changelog":0.5,"customers":7.101,"orders":7.101,"payments":7.101},"unreachable":[]},{"t":49.11,"slot_kb":21.9,"writer_lag":121,"fresh":{"changelog":0.864,"customers":8.101,"orders":8.101,"payments":8.101},"unreachable":[]},{"t":50.12,"slot_kb":6.9,"writer_lag":233,"fresh":{"changelog":1.863,"customers":1.863,"orders":9.1,"payments":9.1},"unreachable":[]},{"t":51.12,"slot_kb":1.4,"writer_lag":358,"fresh":{"changelog":2.889,"customers":2.889,"orders":2.889,"payments":2.889},"unreachable":[]},{"t":52.12,"slot_kb":6.9,"writer_lag":473,"fresh":{"changelog":3.872,"customers":3.872,"orders":3.872,"payments":3.872},"unreachable":[]},{"t":53.12,"slot_kb":2.6,"writer_lag":111,"fresh":{"changelog":0.888,"customers":4.863,"orders":4.863,"payments":4.863},"unreachable":[]},{"t":54.12,"slot_kb":8.6,"writer_lag":52,"fresh":{"changelog":0.388,"customers":1.026,"orders":1.026,"payments":5.851},"unreachable":[]},{"t":55.12,"slot_kb":6.9,"writer_lag":28,"fresh":{"changelog":0.337,"customers":2.037,"orders":2.037,"payments":2.037},"unreachable":[]},{"t":56.12,"slot_kb":5.2,"writer_lag":73,"fresh":{"changelog":0.703,"customers":3.041,"orders":3.041,"payments":3.041},"unreachable":[]},{"t":57.12,"slot_kb":2.4,"writer_lag":43,"fresh":{"changelog":0.456,"customers":4.045,"orders":4.045,"payments":4.045},"unreachable":[]},{"t":58.12,"slot_kb":8.7,"writer_lag":115,"fresh":{"changelog":0.828,"customers":5.04,"orders":5.04,"payments":5.04},"unreachable":[]},{"t":59.12,"slot_kb":3.5,"writer_lag":93,"fresh":{"changelog":0.972,"customers":1.84,"orders":1.84,"payments":6.053},"unreachable":[]},{"t":60.12,"slot_kb":12.1,"writer_lag":101,"fresh":{"changelog":0.887,"customers":2.847,"orders":2.847,"payments":2.847},"unreachable":[]},{"t":61.12,"slot_kb":0.0,"writer_lag":0,"fresh":{"changelog":0.0,"customers":2.907,"orders":2.907,"payments":2.907},"unreachable":[]},{"t":62.12,"slot_kb":0.0,"writer_lag":0,"fresh":{"changelog":0.0,"customers":0.293,"orders":0.293,"payments":0.293},"unreachable":[]},{"t":63.12,"slot_kb":0.0,"writer_lag":0,"fresh":{"changelog":0.0,"customers":0.293,"orders":0.293,"payments":0.293},"unreachable":[]},{"t":64.12,"slot_kb":99.0,"writer_lag":0,"fresh":{"changelog":3.06,"customers":3.06,"orders":3.06,"payments":3.06},"unreachable":[]},{"t":65.13,"slot_kb":0.0,"writer_lag":0,"fresh":{"changelog":0.0,"customers":0.0,"orders":0.0,"payments":0.0},"unreachable":[]},{"t":66.13,"slot_kb":0.0,"writer_lag":0,"fresh":{"changelog":0.0,"customers":0.0,"orders":0.0,"payments":0.0},"unreachable":[]},{"t":67.13,"slot_kb":0.0,"writer_lag":0,"fresh":{"changelog":0.0,"customers":0.0,"orders":0.0,"payments":0.0},"unreachable":[]}]};
+const S = RUN.samples;
+const W = 932, H = 150, M = {l: 52, r: 96, t: 10, b: 22};
+const tMax = Math.max(...S.map(s => s.t), RUN.traffic_end + RUN.catch_up_seconds);
+const x = t => M.l + (t / tMax) * (W - M.l - M.r);
+const mirrorsMax = s => {
+  const v = ["customers", "orders", "payments"].map(k => s.fresh[k]).filter(v => v !== undefined && v !== null);
+  return v.length ? Math.max(...v) : null;
+};
+const charts = [
+  {title: "Capture: WAL Postgres has written that capture hasn't confirmed", unit: "KB",
+   series: [{name: "capture", color: "--series-1", get: s => s.slot_kb}]},
+  {title: "Writer: Kafka messages not yet committed to the lake", unit: "messages",
+   series: [{name: "writer", color: "--series-1", get: s => s.writer_lag}]},
+  {title: "Freshness: seconds behind the newest commit in Postgres", unit: "s",
+   series: [{name: "changelog", color: "--series-1", get: s => s.fresh.changelog ?? null},
+            {name: "slowest mirror", color: "--series-2", get: mirrorsMax}]},
+];
+const tiles = [
+  ["Faults injected", RUN.faults.length, ""],
+  ["Caught up after traffic", RUN.catch_up_seconds.toFixed(1) + " s", ""],
+  ["Worst freshness", Math.max(0, ...S.map(s => Math.max(s.fresh.changelog ?? 0, mirrorsMax(s) ?? 0))).toFixed(1) + " s", ""],
+  ["Verify", RUN.ok ? "every promise" : "broken", RUN.ok ? "ok" : "bad"],
+];
+document.getElementById("tiles").innerHTML = tiles.map(([k, v, c]) =>
+  `<div class="tile"><div class="k">${k}</div><div class="v ${c}">${v}</div></div>`).join("");
+
+const NS = "http://www.w3.org/2000/svg";
+const el = (name, attrs, parent) => { const e = document.createElementNS(NS, name);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); parent && parent.appendChild(e); return e; };
+const nice = m => { if (m <= 0) return 1; const p = 10 ** Math.floor(Math.log10(m)); const f = m / p;
+  return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * p; };
+const fmt = v => v === null || v === undefined ? "n/a" : (Math.abs(v) >= 100 ? Math.round(v) : +v.toFixed(1));
+
+charts.forEach((c, ci) => {
+  const box = document.createElement("div"); box.className = "chart";
+  box.innerHTML = `<h2>${c.title}</h2>`;
+  if (c.series.length > 1) box.innerHTML += `<div class="legend">${c.series.map(s =>
+    `<span><i style="background:var(${s.color})"></i>${s.name}</span>`).join("")}</div>`;
+  const svg = el("svg", {viewBox: `0 0 ${W} ${H}`, width: "100%", role: "img",
+    "aria-label": c.title}, box);
+  const vals = S.flatMap(s => c.series.map(se => se.get(s))).filter(v => v !== null && v !== undefined);
+  const yMax = nice(Math.max(1, ...vals));
+  const y = v => H - M.b - (v / yMax) * (H - M.t - M.b);
+  for (let i = 0; i <= 4; i++) {
+    const v = yMax * i / 4;
+    el("line", {x1: M.l, x2: W - M.r, y1: y(v), y2: y(v), stroke: "var(--grid)", "stroke-width": 1}, svg);
+    el("text", {x: M.l - 8, y: y(v) + 4, "text-anchor": "end"}, svg).textContent = fmt(v);
+  }
+  for (let t = 0; t <= tMax; t += 10) {
+    el("text", {x: x(t), y: H - 6, "text-anchor": "middle"}, svg).textContent = t + "s";
+  }
+  RUN.faults.forEach((f, i) => {
+    el("line", {x1: x(f.t), x2: x(f.t), y1: M.t, y2: H - M.b, stroke: "var(--fault)", "stroke-width": 1,
+      "stroke-dasharray": "3 3"}, svg);
+    if (ci === 0) {
+      const tx = el("text", {x: x(f.t) + 3, y: M.t + 9}, svg); tx.textContent = i + 1;
+    }
+  });
+  el("line", {x1: x(RUN.traffic_end), x2: x(RUN.traffic_end), y1: M.t, y2: H - M.b,
+    stroke: "var(--text-secondary)", "stroke-width": 1}, svg);
+  if (ci === 0) el("text", {x: x(RUN.traffic_end) + 4, y: M.t + 9}, svg).textContent = "traffic stops";
+  c.series.forEach((se, si) => {
+    let d = "", pen = false;
+    S.forEach(s => { const v = se.get(s);
+      if (v === null || v === undefined) { pen = false; return; }
+      d += (pen ? "L" : "M") + x(s.t).toFixed(1) + "," + y(v).toFixed(1); pen = true; });
+    el("path", {d, fill: "none", stroke: `var(${se.color})`, "stroke-width": 2, "stroke-linejoin": "round",
+      "stroke-linecap": "round"}, svg);
+    if (c.series.length > 1) {
+      const last = [...S].reverse().find(s => se.get(s) !== null && se.get(s) !== undefined);
+      if (last) el("text", {x: W - M.r + 8, y: y(se.get(last)) + 4 + si * 13}, svg).textContent = se.name;
+    }
+  });
+  const cross = el("line", {y1: M.t, y2: H - M.b, stroke: "var(--axis)", "stroke-width": 1, visibility: "hidden"}, svg);
+  const tip = document.createElement("div"); tip.className = "tip"; box.appendChild(tip);
+  const hit = el("rect", {x: M.l, y: 0, width: W - M.l - M.r, height: H, fill: "transparent"}, svg);
+  hit.addEventListener("mousemove", ev => {
+    const r = svg.getBoundingClientRect();
+    const t = ((ev.clientX - r.left) * (W / r.width) - M.l) / (W - M.l - M.r) * tMax;
+    const s = S.reduce((a, b) => Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a);
+    cross.setAttribute("x1", x(s.t)); cross.setAttribute("x2", x(s.t)); cross.setAttribute("visibility", "visible");
+    const near = RUN.faults.filter(f => Math.abs(f.t - s.t) < 1.5).map(f => f.kind).join(", ");
+    tip.innerHTML = `<b>${s.t.toFixed(0)}s</b> ` + c.series.map(se => `${se.name} <b>${fmt(se.get(s))}</b> ${c.unit}`)
+      .join(" &middot; ") + (near ? `<br>${near}` : "") + (s.unreachable.length ? `<br>unreachable: ${s.unreachable.join(", ")}` : "");
+    tip.style.display = "block";
+    const px = x(s.t) * r.width / W;
+    tip.style.left = Math.min(px + 12, r.width - tip.offsetWidth) + "px"; tip.style.top = "36px";
+  });
+  hit.addEventListener("mouseleave", () => { tip.style.display = "none"; cross.setAttribute("visibility", "hidden"); });
+  document.getElementById("charts").appendChild(box);
+});
+document.getElementById("faults").innerHTML = RUN.faults.map((f, i) =>
+  `<li><b>${i + 1}</b> &nbsp;${f.t.toFixed(1)}s &nbsp;${f.kind}</li>`).join("");
+document.getElementById("promises").innerHTML = RUN.promises.map(p =>
+  `<li><span class="${p.ok ? "ok" : "bad"}">${p.ok ? "&#10003;" : "&#10007;"}</span> <b>${p.name}</b>: ${p.detail}</li>`).join("");
+document.getElementById("table").innerHTML = "<table><tr><th>t</th><th>capture KB</th><th>writer messages</th>" +
+  "<th>changelog s</th><th>customers s</th><th>orders s</th><th>payments s</th></tr>" +
+  S.map(s => `<tr><td>${s.t.toFixed(1)}</td><td>${fmt(s.slot_kb)}</td><td>${fmt(s.writer_lag)}</td>` +
+    ["changelog", "customers", "orders", "payments"].map(k => `<td>${fmt(s.fresh[k])}</td>`).join("") + "</tr>")
+    .join("") + "</table>";
+</script>
+</body>
+</html>

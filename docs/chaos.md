@@ -4,7 +4,7 @@ Each run sends traffic with schema changes through the whole pipeline for a minu
 
 | seed | faults injected | restarts (capture / writer / mirror / load) | catch up | verify |
 |---|---|---|---|---|
-| 1 | restart-kafka, restart-source, restart-catalog, writer-dies-before-commit, kill-load, kill-capture, pause-storage, kill-writer, kill-mirror | 2 / 4 / 1 / 8 | 13.0s | every promise holds |
+| 1 | restart-kafka, restart-source, restart-catalog, writer-dies-before-commit, kill-load, kill-capture, pause-storage, kill-writer, kill-mirror | 2 / 4 / 3 / 8 | 3.5s | every promise holds |
 | 2 | kill-load, restart-source, writer-dies-before-commit, restart-kafka, restart-catalog, kill-mirror, pause-storage, kill-writer, kill-capture | 2 / 4 / 2 / 2 | 11.6s | every promise holds |
 | 3 | kill-writer, restart-kafka, restart-source, kill-capture, pause-storage, writer-dies-before-commit, restart-catalog, kill-mirror, kill-load | 2 / 4 / 3 / 3 | 12.1s | every promise holds |
 | 4 | kill-writer, kill-mirror, restart-source, restart-catalog, pause-storage, restart-kafka, kill-capture, writer-dies-before-commit, kill-load | 6 / 4 / 2 / 2 | 12.5s | every promise holds |

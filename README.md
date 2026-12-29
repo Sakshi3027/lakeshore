@@ -26,6 +26,8 @@ make verify          # every promise, one report
 make chaos           # the whole pipeline under seeded random faults, five seeds
 make maintain        # compact files, expire old snapshots, delete orphan files
 make query SQL=...   # SQL over the lake with DuckDB, now or --as-of any moment
+make status          # how far behind each stage is, and how fresh the lake is
+make dashboard       # a page that replays a chaos run: faults, lag and freshness over time
 ```
 
 ## Capture
@@ -93,3 +95,13 @@ lakeshore query row-history                                   # every change to 
 lakeshore query changes-per-minute                            # inserts, updates and deletes per table per minute
 lakeshore query examples                                      # the SQL behind those three
 ```
+
+## Watching it
+
+`lakeshore status` shows every stage on one screen: how much WAL the slot hasn't confirmed, how many Kafka messages the writer hasn't committed, which changelog commit each mirror has applied, and **freshness**: how many seconds each part of the lake trails the newest commit in Postgres. Freshness uses Postgres's own commit timestamps, so it covers the whole path from the source commit to the mirror, and it is zero when the source is idle and the lake has caught up. `--json` and `--prometheus` give the same numbers to machines, `lakeshore metrics` serves them for Prometheus to scrape, and capture serves its own counters with `-metrics :9201`.
+
+Every chaos run samples these once a second, and `lakeshore dashboard` turns a run into a page that replays it:
+
+![a chaos run replayed: capture lag, writer lag and freshness over time, with each fault marked](docs/img/dashboard.png)
+
+In this run the source restart (2) cut capture off for ten seconds and the catalog restart (3) stopped the writer for a few more. Then the backlog drained, freshness stayed within ten seconds through every fault after that, and the lake was fully caught up 3.5 seconds after traffic stopped. Open [docs/dashboard/index.html](docs/dashboard/index.html) locally for the interactive version with a crosshair and the raw samples.

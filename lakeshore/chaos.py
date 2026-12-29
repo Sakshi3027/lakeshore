@@ -98,6 +98,8 @@ class RunResult:
     catch_up_seconds: float
     ok: bool
     promises: list[dict] = field(default_factory=list)
+    traffic_end: float = 0
+    samples: list[dict] = field(default_factory=list)
 
 
 def schedule(seed: int, seconds: float, count: int) -> list[Fault]:
@@ -143,7 +145,7 @@ def run(seed: int, *, seconds: float = 60, faults: int = 9, rate: float = 80, ou
     deadline = started + seconds
     procs = {
         "capture": Supervised("capture", [str(ROOT / "bin" / "capture"), "-sink", "kafka", "-slot", "chaos",
-                                          "-batch", "200"], work / "capture.log").start(),
+                                          "-batch", "200", "-metrics", ":9201"], work / "capture.log").start(),
         "writer": Supervised("writer", writer_argv, work / "writer.log").start(),
         "mirror": Supervised("mirror", py + ["mirror", "--follow", "1"], work / "mirror.log").start(),
         # Maintenance runs the whole time, aggressively: compacting under the writer and the
@@ -152,6 +154,10 @@ def run(seed: int, *, seconds: float = 60, faults: int = 9, rate: float = 80, ou
                                                  "0.5", "--keep-last", "8", "--min-age", "20"],
                                work / "maintain.log").start(),
     }
+    samples: list[dict] = []
+    sampling = threading.Event()
+    sampler = threading.Thread(target=_sample_loop, args=(samples, started, sampling), daemon=True)
+    sampler.start()
     time.sleep(3)
     procs["load"] = Supervised(
         "load", lambda: py + ["load", "--seconds", f"{max(0.5, deadline - time.monotonic()):.1f}",
@@ -165,32 +171,67 @@ def run(seed: int, *, seconds: float = 60, faults: int = 9, rate: float = 80, ou
         if wait > 0:
             time.sleep(wait)
         log(f"  {fault.at:5.1f}s  {fault.kind}")
+        hit = round(time.monotonic() - started, 1)
         inject(fault.kind, procs, crash_next, seed)
-        done.append(asdict(fault))
+        done.append(asdict(fault) | {"t": hit})
 
     while not procs["load"].done():
         time.sleep(0.5)
     traffic_end = time.monotonic()
     log("traffic done, draining")
     _wait_for_capture(Lab(), slot="chaos")
+    # Caught up means every part of the lake shows the newest source commit.
+    settle = time.monotonic() + 60
+    while time.monotonic() < settle:
+        last = samples[-1]["fresh"] if samples else {}
+        if len(last) >= 4 and all(v == 0 for v in last.values()):
+            break
+        time.sleep(0.5)
+    caught_up = time.monotonic() - traffic_end
+    time.sleep(2)
+    sampling.set()
+    sampler.join(10)
     for name in ("capture", "writer", "mirror", "maintain"):
         procs[name].stop()
     subprocess.run(py + ["write", "--idle-exit", "8", "--quiet"], cwd=ROOT, check=True,
                    stdout=(work / "writer.log").open("a"), stderr=subprocess.STDOUT)
     subprocess.run(py + ["mirror"], cwd=ROOT, check=True, stdout=(work / "mirror.log").open("a"),
                    stderr=subprocess.STDOUT)
-    catch_up = time.monotonic() - traffic_end
+    catch_up = caught_up
 
     report = checks.run(truth_path, kafka=True, source=True, points=6)
     (work / "verify.json").write_text(report.json())
     result = RunResult(seed=seed, started=dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
                        traffic_seconds=seconds, faults=done,
                        starts={k: p.starts for k, p in procs.items()}, catch_up_seconds=round(catch_up, 1),
-                       ok=report.ok, promises=[asdict(p) for p in report.promises])
+                       ok=report.ok, promises=[asdict(p) for p in report.promises],
+                       traffic_end=round(traffic_end - started, 1), samples=samples)
     (out / f"seed-{seed}.json").write_text(json.dumps(asdict(result), indent=2, default=str))
     log(report.text())
     _drop_slot(Lab(), "chaos")
     return result
+
+
+def _sample_loop(samples: list[dict], started: float, stop: threading.Event) -> None:
+    """Once a second: how far behind capture, the writer and each mirror are."""
+    from .status import Sampler
+
+    sampler = Sampler()
+    try:
+        while not stop.is_set():
+            t0 = time.monotonic()
+            st = sampler.sample()
+            slot = st.slots.get("chaos", {})
+            samples.append({
+                "t": round(t0 - started, 2),
+                "slot_kb": None if not slot else round(slot["behind_bytes"] / 1024, 1),
+                "writer_lag": st.writer_lag_messages,
+                "fresh": dict(st.freshness),
+                "unreachable": [e.split(":")[0] for e in st.errors],
+            })
+            stop.wait(max(0.0, 1 - (time.monotonic() - t0)))
+    finally:
+        sampler.close()
 
 
 def inject(kind: str, procs: dict[str, Supervised], crash_next: dict, seed: int) -> None:
