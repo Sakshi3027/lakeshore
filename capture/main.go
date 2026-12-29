@@ -33,6 +33,7 @@ type config struct {
 	batch       int
 	flushEvery  time.Duration
 	statusEvery time.Duration
+	metrics     string
 }
 
 func main() {
@@ -49,6 +50,7 @@ func main() {
 	flag.IntVar(&c.batch, "batch", 500, "flush after this many transactions")
 	flag.DurationVar(&c.flushEvery, "flush-every", 200*time.Millisecond, "flush at least this often")
 	flag.DurationVar(&c.statusEvery, "status-every", 5*time.Second, "report progress to postgres this often")
+	flag.StringVar(&c.metrics, "metrics", "", "serve prometheus metrics on this address, like :9201")
 	flag.Parse()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -92,6 +94,7 @@ type capturer struct {
 	txns     int
 	changes  int
 	skipped  int
+	m        *Metrics
 }
 
 func connect(ctx context.Context, dsn string, replication bool) (*pgconn.PgConn, error) {
@@ -139,7 +142,10 @@ func run(ctx context.Context, cfg config, sink Sink) error {
 	log.Printf("streaming slot %s from %s into %s", cfg.slot, start, cfg.out)
 
 	c := &capturer{cfg: cfg, repl: repl, meta: meta, sink: sink, rels: map[uint32]*Relation{},
-		keys: map[string][]string{}, flushed: time.Now()}
+		keys: map[string][]string{}, flushed: time.Now(), m: &Metrics{started: time.Now()}}
+	if cfg.metrics != "" {
+		c.m.serve(cfg.metrics)
+	}
 	return c.loop(ctx)
 }
 
@@ -196,6 +202,7 @@ func (c *capturer) copyData(ctx context.Context, data []byte) error {
 			return err
 		}
 		c.walEnd = ka.ServerWALEnd
+		c.m.serverEnd.Store(uint64(ka.ServerWALEnd))
 		// A keepalive carries the position the walsender has sent everything up to, and it
 		// arrives after all of those messages. So when nothing is buffered or unflushed,
 		// everything before it is either durable or wasn't for us.
@@ -304,6 +311,7 @@ func (c *capturer) commit(m *pglogrepl.CommitMessage) error {
 	if t.End <= c.sink.Last() {
 		// Postgres resends from the last position we confirmed. We already have this one.
 		c.skipped++
+		c.m.skipped.Add(1)
 		return nil
 	}
 	if err := c.sink.Write(t); err != nil {
@@ -311,6 +319,8 @@ func (c *capturer) commit(m *pglogrepl.CommitMessage) error {
 	}
 	c.txns++
 	c.changes += len(t.Changes)
+	c.m.txns.Add(1)
+	c.m.changes.Add(int64(len(t.Changes)))
 	c.unsynced++
 	if c.unsynced >= c.cfg.batch {
 		return c.flush()
@@ -324,6 +334,7 @@ func (c *capturer) flush() error {
 	}
 	c.unsynced = 0
 	c.flushed = time.Now()
+	c.m.flushes.Add(1)
 	// Confirm right away: the less Postgres has to resend after a crash, the fewer repeats.
 	return c.status(false)
 }
@@ -336,6 +347,7 @@ func (c *capturer) status(reply bool) error {
 	if c.cur == nil && c.unsynced == 0 && c.idleEnd > pos {
 		pos = c.idleEnd
 	}
+	c.m.confirmed.Store(uint64(pos))
 	return pglogrepl.SendStandbyStatusUpdate(context.Background(), c.repl, pglogrepl.StandbyStatusUpdate{
 		WALWritePosition: pos, WALFlushPosition: pos, WALApplyPosition: pos, ReplyRequested: reply,
 	})
