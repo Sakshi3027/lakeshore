@@ -222,6 +222,39 @@ def cmd_chaos(args) -> int:
     return 0 if ok else 1
 
 
+def cmd_maintain(args) -> int:
+    import time
+
+    from . import maintain
+
+    while True:
+        rep = maintain.run(min_files=args.min_files, keep_minutes=args.keep_minutes, keep_last=args.keep_last,
+                           min_age_s=args.min_age)
+        print(rep.text(), flush=True)
+        if not args.every:
+            return 0
+        time.sleep(args.every)
+
+
+def cmd_query(args) -> int:
+    import datetime as dt_
+
+    from . import query
+
+    as_of = None
+    if args.as_of:
+        as_of = dt_.datetime.fromisoformat(args.as_of)
+        if as_of.tzinfo is None:
+            as_of = as_of.astimezone()
+    if args.sql == "examples":
+        for name, sql in query.EXAMPLES.items():
+            print(f"{name}:\n    {' '.join(sql.split())}\n")
+        return 0
+    cols, rows = query.run(args.sql, as_of)
+    print(query.render(cols, rows, args.limit))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="lakeshore")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -313,6 +346,21 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--summary", metavar="PATH", help="write a markdown summary of every run in --out")
     s.add_argument("--no-fresh", action="store_true", help="don't wipe the lab first")
     s.set_defaults(fn=cmd_chaos)
+
+    s = sub.add_parser("maintain", help="compact files, expire old snapshots, delete orphan files")
+    s.add_argument("--min-files", type=int, default=8, help="compact a table with at least this many files")
+    s.add_argument("--keep-minutes", type=float, default=60, help="expire snapshots older than this")
+    s.add_argument("--keep-last", type=int, default=30, help="but always keep this many")
+    s.add_argument("--min-age", type=float, default=600, help="never delete a file younger than this, seconds")
+    s.add_argument("--every", type=float, default=0, metavar="SECONDS", help="keep doing it, this often")
+    s.set_defaults(fn=cmd_maintain)
+
+    s = sub.add_parser("query", help="sql over the lake with duckdb; views: changes, customers, orders, payments")
+    s.add_argument("sql", help="a query, an example name (orders-as-of, row-history, changes-per-minute), "
+                               "or 'examples' to list them")
+    s.add_argument("--as-of", help="read the mirrors as they were at this time (ISO, local time if no zone)")
+    s.add_argument("--limit", type=int, default=50)
+    s.set_defaults(fn=cmd_query)
 
     args = p.parse_args(argv)
     return args.fn(args)

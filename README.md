@@ -24,6 +24,8 @@ make mirror          # apply the changelog to one typed Iceberg table per source
 make mirror-check    # the mirrors against the truth log replay and against Postgres
 make verify          # every promise, one report
 make chaos           # the whole pipeline under seeded random faults, five seeds
+make maintain        # compact files, expire old snapshots, delete orphan files
+make query SQL=...   # SQL over the lake with DuckDB, now or --as-of any moment
 ```
 
 ## Capture
@@ -69,3 +71,25 @@ The time travel check found a real problem the first time it ran. Rewriting a mi
 `lakeshore chaos` runs everything at once: the load generator, capture, the writer and the mirrors, each under a supervisor that restarts it when it dies. While a minute of traffic with every schema change flows, a seeded random schedule of faults hits it: processes killed without warning, the writer dying between writing its files and committing them, Kafka restarting, Postgres itself restarting, the Iceberg catalog database restarting mid-commit, and the storage freezing. Then it drains and runs `lakeshore verify`. The same seed always gives the same schedule. [docs/chaos.md](docs/chaos.md) has every run; CI runs a new seed on every push.
 
 It found one real problem. Capture only confirmed positions of transactions it had written, so when Postgres wrote WAL for anything outside the published tables, the slot never moved past it, and Postgres would keep that WAL forever. Capture now also confirms the position a keepalive reports whenever nothing is buffered or unflushed: a keepalive arrives after every message before it, so everything up to it is either durable or wasn't for us.
+
+## Keeping the lake healthy
+
+A lake written every half second ends up with thousands of tiny files, a snapshot for every commit, and files a crashed writer left behind that nothing points to. `lakeshore maintain` deals with all three, safely while the writer and the mirrors keep committing:
+
+- **Compaction** rewrites a table's small files into a few large ones, as an overwrite built on the snapshot it read. If the writer or a mirror commits in the meantime, Iceberg refuses the compaction instead of losing their rows, and it tries again next round. The new snapshot carries the same positions as the one it replaced, because the writer resumes from there.
+- **Snapshot expiry** drops snapshots older than the retention window but always keeps the newest few, so time travel still has somewhere to go.
+- **Orphan cleanup** deletes data files no live snapshot points to, but never one younger than a safety age: a file the writer is about to commit looks exactly like an orphan until the commit lands. It checks again right before deleting.
+
+The chaos runs keep maintenance going the whole time, much more aggressively than anyone would in production, and every promise still holds.
+
+## Asking the lake questions
+
+`lakeshore query` puts the lake in DuckDB: `changes` is the changelog, and `customers`, `orders` and `payments` are the mirrors. `--as-of` reads every table at the snapshot that was current at that moment.
+
+```
+lakeshore query "select count(*) from orders where status = 'paid'"
+lakeshore query orders-as-of --as-of 2026-12-28T23:03:51     # orders by status, as the lake had them then
+lakeshore query row-history                                   # every change to the busiest order, in commit order
+lakeshore query changes-per-minute                            # inserts, updates and deletes per table per minute
+lakeshore query examples                                      # the SQL behind those three
+```

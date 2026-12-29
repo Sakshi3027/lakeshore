@@ -9,7 +9,8 @@ dependencies = [
     "psycopg[binary]>=3.2",
     "confluent-kafka>=2.6",
     "boto3>=1.35",
-    "pyiceberg[pyarrow,sql-postgres]>=0.10",
+    "pyiceberg[pyarrow,sql-postgres]>=0.12",
+    "duckdb>=1.1",
 ]
 
 [project.optional-dependencies]
