@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from typing import Any
 
 import pyarrow as pa
@@ -58,8 +59,22 @@ ARROW_SCHEMA = pa.schema([
 ])
 
 
-def catalog(lab: Lab | None = None) -> SqlCatalog:
-    lab = lab or Lab()
+def catalog(lab: Lab | None = None, attempts: int = 5) -> SqlCatalog:
+    """The SQL catalog. Opening it creates its own tables on first use, and two processes
+    doing that at once on a fresh catalog collide, so a failed open is retried."""
+    from sqlalchemy.exc import DBAPIError
+
+    for attempt in range(attempts):
+        try:
+            return _catalog(lab or Lab())
+        except DBAPIError:
+            if attempt == attempts - 1:
+                raise
+            time.sleep(1 + attempt)
+    raise AssertionError("unreachable")
+
+
+def _catalog(lab: Lab) -> SqlCatalog:
     uri = lab.catalog_dsn.replace("postgresql://", "postgresql+psycopg2://", 1)
     return SqlCatalog("lake", uri=uri, warehouse=f"s3://{lab.bucket}/warehouse", **{
         "s3.endpoint": lab.s3_endpoint, "s3.access-key-id": lab.s3_key,

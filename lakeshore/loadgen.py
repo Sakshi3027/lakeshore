@@ -52,6 +52,8 @@ def run(dsn: str, truth_path: str, *, seconds: float | None = None, txns: int | 
             # A run on top of earlier data must not repeat the earlier run's choices (same emails,
             # same order ids), so the seed also depends on where this run starts.
             m = planner.model
+            # Schema changes are scheduled by position in the whole log, so restarts keep the pace.
+            planner.planned = base
             planner.rng.seed(f"{seed}:{base}:{len(m.customers)}:{len(m.orders)}:{m.next_payment}")
             while not stop:
                 if seconds is not None and time.monotonic() - started >= seconds:
