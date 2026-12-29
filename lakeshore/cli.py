@@ -202,6 +202,26 @@ def cmd_verify(args) -> int:
     return 0 if rep.ok else 1
 
 
+def cmd_chaos(args) -> int:
+    import json as json_
+    from pathlib import Path
+
+    from . import chaos
+
+    out = Path(args.out)
+    ok = True
+    for seed in args.seeds:
+        print(f"seed {seed}")
+        result = chaos.run(seed, seconds=args.seconds, faults=args.faults, rate=args.rate, out=out,
+                           fresh=not args.no_fresh)
+        ok = ok and result.ok
+    if args.summary:
+        results = [json_.loads(p.read_text()) for p in sorted(out.glob("seed-*.json"))]
+        Path(args.summary).write_text(chaos.summary(results))
+        print(f"wrote {args.summary}")
+    return 0 if ok else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="lakeshore")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -283,6 +303,16 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--points", type=int, default=5, help="past snapshots per mirror to time travel to")
     s.add_argument("--json", metavar="PATH", help="write the report as JSON too")
     s.set_defaults(fn=cmd_verify)
+
+    s = sub.add_parser("chaos", help="the whole pipeline under a seeded random schedule of faults")
+    s.add_argument("--seeds", type=int, nargs="+", default=[1])
+    s.add_argument("--seconds", type=float, default=60, help="how long traffic runs")
+    s.add_argument("--faults", type=int, default=9)
+    s.add_argument("--rate", type=float, default=80)
+    s.add_argument("--out", default="runs/chaos")
+    s.add_argument("--summary", metavar="PATH", help="write a markdown summary of every run in --out")
+    s.add_argument("--no-fresh", action="store_true", help="don't wipe the lab first")
+    s.set_defaults(fn=cmd_chaos)
 
     args = p.parse_args(argv)
     return args.fn(args)

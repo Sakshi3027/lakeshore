@@ -57,13 +57,13 @@ jobs:
         run: FRESH=1 LAKESHORE=lakeshore ./scripts/capture-crash.sh
       - name: capture into kafka through kills and a broker restart
         run: FRESH=1 LAKESHORE=lakeshore ./scripts/kafka-crash.sh
-      - name: the whole pipeline into iceberg and the mirrors, with the writer dying before commits
-        run: FRESH=1 LAKESHORE=lakeshore ./scripts/lake-crash.sh
+      - name: chaos, a new seed every run (rerun locally with lakeshore chaos --seeds N)
+        run: lakeshore chaos --seeds $(( ${{ github.run_number }} % 1000 )) --seconds 45
       - uses: actions/upload-artifact@v5
         if: always()
         with:
-          name: verify-report
-          path: runs/lake/verify.json
+          name: chaos
+          path: runs/chaos
           if-no-files-found: ignore
       - run: pytest -q -m lab
       - if: always()

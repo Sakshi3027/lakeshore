@@ -1,7 +1,7 @@
 PY ?= .venv/bin/python
 LAKESHORE ?= .venv/bin/lakeshore
 
-.PHONY: venv up down wipe check load truth test test-lab lint capture-build capture capture-check capture-crash capture-kafka kafka-crash write lake-check lake-crash mirror mirror-check verify
+.PHONY: venv up down wipe check load truth test test-lab lint capture-build capture capture-check capture-crash capture-kafka kafka-crash write lake-check lake-crash mirror mirror-check verify chaos
 
 venv:
 	python3 -m venv .venv && .venv/bin/pip install -q -e ".[dev]"
@@ -68,3 +68,6 @@ mirror-check:
 
 verify:
 	$(LAKESHORE) verify --source
+
+chaos: capture-build
+	$(LAKESHORE) chaos --seeds 1 2 3 4 5 --out runs/chaos --summary docs/chaos.md

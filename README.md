@@ -23,6 +23,7 @@ make lake-crash      # the whole pipeline while the writer dies before commits a
 make mirror          # apply the changelog to one typed Iceberg table per source table
 make mirror-check    # the mirrors against the truth log replay and against Postgres
 make verify          # every promise, one report
+make chaos           # the whole pipeline under seeded random faults, five seeds
 ```
 
 ## Capture
@@ -62,3 +63,9 @@ Postgres only describes a table's new shape alongside that table's next change, 
 `lakeshore verify` checks every promise in [docs/design.md](docs/design.md) against one truth log and prints one line each: nothing lost, nothing doubled, each row's changes in commit order, every transaction in one lake commit, the mirrors equal to the truth replay and to Postgres, schema changes in the mirrors, and time travel. For time travel it reads past mirror snapshots, works out from the changelog exactly which source transactions each one had applied, replays the truth log with only those, and compares. `--json` writes the same report for CI, which keeps it as a build artifact.
 
 The time travel check found a real problem the first time it ran. Rewriting a mirror (to fill a new column for old rows) is a delete snapshot followed by an append snapshot in one commit, and both carried the "applied through" tag, so a reader time travelling to the first would see an empty table. Only the final snapshot of a commit is tagged now.
+
+## Chaos
+
+`lakeshore chaos` runs everything at once: the load generator, capture, the writer and the mirrors, each under a supervisor that restarts it when it dies. While a minute of traffic with every schema change flows, a seeded random schedule of faults hits it: processes killed without warning, the writer dying between writing its files and committing them, Kafka restarting, Postgres itself restarting, the Iceberg catalog database restarting mid-commit, and the storage freezing. Then it drains and runs `lakeshore verify`. The same seed always gives the same schedule. [docs/chaos.md](docs/chaos.md) has every run; CI runs a new seed on every push.
+
+It found one real problem. Capture only confirmed positions of transactions it had written, so when Postgres wrote WAL for anything outside the published tables, the slot never moved past it, and Postgres would keep that WAL forever. Capture now also confirms the position a keepalive reports whenever nothing is buffered or unflushed: a keepalive arrives after every message before it, so everything up to it is either durable or wasn't for us.

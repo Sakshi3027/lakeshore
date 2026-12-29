@@ -1,0 +1,118 @@
+{
+  "seed": 4,
+  "started": "2026-12-29T03:05:38+00:00",
+  "traffic_seconds": 60,
+  "faults": [
+    {
+      "at": 4.2,
+      "kind": "kill-writer"
+    },
+    {
+      "at": 11.2,
+      "kind": "kill-mirror"
+    },
+    {
+      "at": 18.7,
+      "kind": "restart-source"
+    },
+    {
+      "at": 24.1,
+      "kind": "restart-catalog"
+    },
+    {
+      "at": 29.8,
+      "kind": "pause-storage"
+    },
+    {
+      "at": 33.7,
+      "kind": "restart-kafka"
+    },
+    {
+      "at": 40.5,
+      "kind": "kill-capture"
+    },
+    {
+      "at": 45.4,
+      "kind": "writer-dies-before-commit"
+    },
+    {
+      "at": 50.8,
+      "kind": "kill-load"
+    }
+  ],
+  "starts": {
+    "capture": 3,
+    "writer": 5,
+    "mirror": 2,
+    "load": 3
+  },
+  "catch_up_seconds": 11.7,
+  "ok": true,
+  "promises": [
+    {
+      "name": "nothing lost",
+      "ok": true,
+      "detail": "4355 of 4355 transactions in the changelog, 0 missing, 0 with wrong changes",
+      "facts": {
+        "missing": [],
+        "wrong": []
+      }
+    },
+    {
+      "name": "nothing doubled",
+      "ok": true,
+      "detail": "6636 changes, 0 written twice, 0 the source never made",
+      "facts": {
+        "doubled": 0
+      }
+    },
+    {
+      "name": "order per row",
+      "ok": true,
+      "detail": "2895 rows followed, 0 out of order",
+      "facts": {
+        "out_of_order": []
+      }
+    },
+    {
+      "name": "transactions whole",
+      "ok": true,
+      "detail": "4355 transactions, 0 split across lake commits",
+      "facts": {
+        "split": []
+      }
+    },
+    {
+      "name": "kafka has everything",
+      "ok": true,
+      "detail": "6769 messages, 0 repeats (allowed, readers drop them), 0 transactions missing, 0 incomplete",
+      "facts": {}
+    },
+    {
+      "name": "mirror equals source",
+      "ok": true,
+      "detail": "customers 460, orders 920, payments 768 rows equal the truth replay",
+      "facts": {
+        "report": ""
+      }
+    },
+    {
+      "name": "mirror equals postgres",
+      "ok": true,
+      "detail": "every row equals Postgres right now",
+      "facts": {}
+    },
+    {
+      "name": "schema changes flow",
+      "ok": true,
+      "detail": "5 schema changes in the mirrors",
+      "facts": {}
+    },
+    {
+      "name": "time travel",
+      "ok": true,
+      "detail": "18 past mirror snapshots equal the replay up to what they applied",
+      "facts": {}
+    }
+  ]
+}
