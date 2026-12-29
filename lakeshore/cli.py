@@ -251,7 +251,15 @@ def cmd_query(args) -> int:
         for name, sql in query.EXAMPLES.items():
             print(f"{name}:\n    {' '.join(sql.split())}\n")
         return 0
-    cols, rows = query.run(args.sql, as_of)
+    import duckdb
+
+    try:
+        cols, rows = query.run(args.sql, as_of)
+    except duckdb.CatalogException as exc:
+        print(f"{str(exc).splitlines()[0]}")
+        if as_of:
+            print("a table that didn't exist yet at that time has no view; try a later --as-of")
+        return 1
     print(query.render(cols, rows, args.limit))
     return 0
 
