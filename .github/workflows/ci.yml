@@ -59,6 +59,12 @@ jobs:
         run: FRESH=1 LAKESHORE=lakeshore ./scripts/kafka-crash.sh
       - name: the whole pipeline into iceberg and the mirrors, with the writer dying before commits
         run: FRESH=1 LAKESHORE=lakeshore ./scripts/lake-crash.sh
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: verify-report
+          path: runs/lake/verify.json
+          if-no-files-found: ignore
       - run: pytest -q -m lab
       - if: always()
         run: docker compose -f lab/compose.yaml logs --tail 80 s3 kafka source

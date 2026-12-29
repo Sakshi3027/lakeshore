@@ -1,7 +1,7 @@
 PY ?= .venv/bin/python
 LAKESHORE ?= .venv/bin/lakeshore
 
-.PHONY: venv up down wipe check load truth test test-lab lint capture-build capture capture-check capture-crash capture-kafka kafka-crash write lake-check lake-crash mirror mirror-check
+.PHONY: venv up down wipe check load truth test test-lab lint capture-build capture capture-check capture-crash capture-kafka kafka-crash write lake-check lake-crash mirror mirror-check verify
 
 venv:
 	python3 -m venv .venv && .venv/bin/pip install -q -e ".[dev]"
@@ -65,3 +65,6 @@ mirror:
 
 mirror-check:
 	$(LAKESHORE) mirror-check --source
+
+verify:
+	$(LAKESHORE) verify --source

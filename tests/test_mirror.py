@@ -44,3 +44,19 @@ def test_primary_key_is_required_and_identified():
     s = iceberg_schema([col("id", 20), col("name")], ("id",))
     assert s.find_field("id").required and not s.find_field("name").required
     assert s.identifier_field_ids == [1]
+
+
+def test_order_and_whole_transactions_are_checked():
+    from lakeshore.checks import order_per_row, split_transactions
+
+    def r(end, batch, key, op="update", row=None):
+        return {"source_table": "orders", "op": op, "end": end, "seq": 0, "batch": batch,
+                "key": f'{{"id": "{key}"}}', "row": f'{{"id": "{row or key}"}}'}
+
+    good = [r(10, 1, "a"), r(20, 1, "b"), r(30, 2, "a")]
+    assert order_per_row(good) == [] and split_transactions(good) == []
+    late = [r(30, 1, "a"), r(10, 2, "a")]
+    assert order_per_row(late) == [("orders", ("a",))]
+    assert split_transactions([r(10, 1, "a"), r(10, 2, "b")]) == [10]
+    # a key change touches both the old key and the new one
+    assert order_per_row([r(30, 1, "b"), r(20, 2, "a", row="b")]) == [("orders", ("b",))]

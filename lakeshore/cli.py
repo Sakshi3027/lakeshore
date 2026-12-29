@@ -191,6 +191,17 @@ def cmd_mirror_check(args) -> int:
     return 0 if ok else 1
 
 
+def cmd_verify(args) -> int:
+    from . import checks
+
+    rep = checks.run(args.truth, kafka=args.kafka, source=args.source, points=args.points)
+    print(rep.text())
+    if args.json:
+        with open(args.json, "w", encoding="utf-8") as f:
+            f.write(rep.json())
+    return 0 if rep.ok else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="lakeshore")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -264,6 +275,14 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--truth", default="runs/truth.jsonl")
     s.add_argument("--source", action="store_true", help="also compare with postgres (when no traffic is running)")
     s.set_defaults(fn=cmd_mirror_check)
+
+    s = sub.add_parser("verify", help="check every promise against one truth log, in one report")
+    s.add_argument("--truth", default="runs/truth.jsonl")
+    s.add_argument("--kafka", action="store_true", help="also check the change topics")
+    s.add_argument("--source", action="store_true", help="also compare the mirrors with postgres (no traffic)")
+    s.add_argument("--points", type=int, default=5, help="past snapshots per mirror to time travel to")
+    s.add_argument("--json", metavar="PATH", help="write the report as JSON too")
+    s.set_defaults(fn=cmd_verify)
 
     args = p.parse_args(argv)
     return args.fn(args)

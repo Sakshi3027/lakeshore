@@ -22,6 +22,7 @@ make lake-check      # the changelog against the truth log
 make lake-crash      # the whole pipeline while the writer dies before commits and everything else is killed
 make mirror          # apply the changelog to one typed Iceberg table per source table
 make mirror-check    # the mirrors against the truth log replay and against Postgres
+make verify          # every promise, one report
 ```
 
 ## Capture
@@ -55,3 +56,9 @@ The writer makes this safe by never committing a transaction while an older one 
 Schema changes in the source become Iceberg schema changes in the same commit. A renamed column keeps its Iceberg field and its history. An added column is added, and when it came with a default, the rows that already existed are filled in with the value Postgres keeps for them (`attmissingval`), because Postgres never sends a change for those rows. Iceberg can widen a decimal but not change its scale, so every numeric column is stored as `decimal(38, 10)`, and the money column widening from `numeric(12,2)` to `numeric(18,4)` costs nothing.
 
 Postgres only describes a table's new shape alongside that table's next change, so a column added to a table that then goes quiet shows up in the mirror with its next change. The check says so instead of hiding it.
+
+## One report
+
+`lakeshore verify` checks every promise in [docs/design.md](docs/design.md) against one truth log and prints one line each: nothing lost, nothing doubled, each row's changes in commit order, every transaction in one lake commit, the mirrors equal to the truth replay and to Postgres, schema changes in the mirrors, and time travel. For time travel it reads past mirror snapshots, works out from the changelog exactly which source transactions each one had applied, replays the truth log with only those, and compares. `--json` writes the same report for CI, which keeps it as a build artifact.
+
+The time travel check found a real problem the first time it ran. Rewriting a mirror (to fill a new column for old rows) is a delete snapshot followed by an append snapshot in one commit, and both carried the "applied through" tag, so a reader time travelling to the first would see an empty table. Only the final snapshot of a commit is tagged now.

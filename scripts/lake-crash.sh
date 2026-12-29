@@ -63,7 +63,6 @@ echo "capture started $(grep -c streaming "$out/capture.log") times, writer star
 echo "writer died before a commit $(grep -c 'crashing before commit' "$out/writer.log") times"
 echo "mirror applied $(grep -c "applied through" "$out/mirror.log") batches across its restarts"
 status=0
-$LAKESHORE lake-check --truth "$out/truth.jsonl" || status=$?
-$LAKESHORE mirror-check --truth "$out/truth.jsonl" --source || status=$?
+$LAKESHORE verify --truth "$out/truth.jsonl" --kafka --source --points 8 --json "$out/verify.json" || status=$?
 $LAKESHORE slots --drop lake >/dev/null
 exit $status
