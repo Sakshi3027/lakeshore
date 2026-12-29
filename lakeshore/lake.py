@@ -23,6 +23,7 @@ CHANGES = f"{NAMESPACE}.changes"
 # exactly once: the data and the position it was read up to land in one atomic commit.
 OFFSETS = "lakeshore.offsets"
 END = "lakeshore.end"
+BATCH = "lakeshore.batch"   # the writer's commit counter, stamped on every row it commits
 
 CHANGES_SCHEMA = Schema(
     NestedField(1, "source_table", StringType(), required=True),
@@ -37,6 +38,7 @@ CHANGES_SCHEMA = Schema(
     NestedField(10, "before", StringType(), required=False),
     NestedField(11, "schema", StringType(), required=False),
     NestedField(12, "written_at", TimestamptzType(), required=True),
+    NestedField(13, "batch", LongType(), required=True),
 )
 
 ARROW_SCHEMA = pa.schema([
@@ -52,6 +54,7 @@ ARROW_SCHEMA = pa.schema([
     pa.field("before", pa.string()),
     pa.field("schema", pa.string()),
     pa.field("written_at", pa.timestamp("us", tz="UTC"), nullable=False),
+    pa.field("batch", pa.int64(), nullable=False),
 ])
 
 
@@ -76,11 +79,13 @@ def changes_table(cat: SqlCatalog) -> Table:
 
 def position(table: Table) -> tuple[dict[str, int], int]:
     """Kafka offsets and the newest source position committed with the current snapshot."""
-    snap = table.current_snapshot()
-    if snap is None:
-        return {}, 0
-    props = snap.summary.additional_properties
+    props = snapshot_props(table)
     return json.loads(props.get(OFFSETS, "{}")), int(props.get(END, "0"))
+
+
+def snapshot_props(table: Table) -> dict[str, str]:
+    snap = table.current_snapshot()
+    return dict(snap.summary.additional_properties) if snap else {}
 
 
 def read_changes(table: Table) -> list[dict[str, Any]]:

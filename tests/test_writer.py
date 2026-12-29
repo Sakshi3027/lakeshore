@@ -23,6 +23,7 @@ class Msg:
 def bare_writer() -> Writer:
     w = Writer.__new__(Writer)
     w.offsets, w.end, w.pending, w.ready, w.position, w.stats = {}, 0, {}, [], {}, Stats()
+    w.batch_no = 0
     return w
 
 
@@ -67,3 +68,13 @@ def test_untouched_partitions_keep_their_stored_offset():
     w._take(Msg("shop.orders", 0, 3, m(100, 0, 1)))
     w.pending.clear()
     assert w._safe_offsets() == {"shop.orders:0": 4, "shop.payments:2": 55}
+
+
+def test_nothing_newer_than_a_waiting_transaction_is_committed():
+    w = bare_writer()
+    w._take(Msg("shop.orders", 0, 1, m(150, 0, 2)))     # waiting
+    w._take(Msg("shop.orders", 1, 1, m(100, 0, 1)))
+    w._take(Msg("shop.orders", 2, 1, m(200, 0, 1)))
+    assert w.eligible() == [100]
+    w._take(Msg("shop.orders", 2, 2, m(150, 1, 2)))
+    assert w.eligible() == [100, 150, 200]

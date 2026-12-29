@@ -62,6 +62,7 @@ class Writer:
         self.quiet = quiet
         self.table = lake.changes_table(lake.catalog(self.lab))
         self.offsets, self.end = lake.position(self.table)
+        self.batch_no = int(lake.snapshot_props(self.table).get(lake.BATCH, "0"))
         self.pending: dict[int, Pending] = {}
         self.ready: list[int] = []
         self.position: dict[tuple[str, int], int] = {}
@@ -154,9 +155,19 @@ class Writer:
 
     # iceberg ----------------------------------------------------------------
 
+    def eligible(self) -> list[int]:
+        # Hold back anything newer than a transaction still waiting for messages. A change to
+        # a row always reaches us after every earlier change to the same row, so committing in
+        # this order means each row's changes land in the lake in commit order.
+        waiting = [e for e, p in self.pending.items() if not p.complete]
+        limit = min(waiting) if waiting else None
+        return sorted(e for e in set(self.ready) if limit is None or e < limit)
+
     def flush(self) -> None:
-        ends = sorted(set(self.ready))
-        self.ready = []
+        ends = self.eligible()
+        if not ends:
+            return
+        self.ready = [e for e in self.ready if e not in set(ends)]
         done = {e: self.pending.pop(e) for e in ends}
         # Anything at or below what's committed may already be in the lake: a re-read after
         # a restart, or a repeat capture put in Kafka. Look those up once, here.
@@ -167,7 +178,7 @@ class Writer:
             for e in present:
                 del done[e]
                 self.stats.repeats += 1
-        rows = self._rows(done)
+        rows = self._rows(done, self.batch_no + 1)
         offsets = self._safe_offsets()
         if self.crash_before_commit and self.stats.commits + 1 >= self.crash_before_commit:
             # Fault injection for the crash test: die after the data files exist but before
@@ -176,8 +187,10 @@ class Writer:
         if rows.num_rows:
             new_end = max(self.end, max(done))
             txn = self.table.transaction()
-            txn.append(rows, snapshot_properties={lake.OFFSETS: json.dumps(offsets), lake.END: str(new_end)})
+            txn.append(rows, snapshot_properties={lake.OFFSETS: json.dumps(offsets), lake.END: str(new_end),
+                                                  lake.BATCH: str(self.batch_no + 1)})
             txn.commit_transaction()
+            self.batch_no += 1
             self.end = new_end
             self.offsets = offsets
             self.stats.commits += 1
@@ -205,7 +218,7 @@ class Writer:
             merged.setdefault(k, v)
         return merged
 
-    def _rows(self, done: dict[int, Pending]) -> pa.Table:
+    def _rows(self, done: dict[int, Pending], batch: int) -> pa.Table:
         now = dt.datetime.now(dt.UTC)
         cols: dict[str, list] = defaultdict(list)
         for end in sorted(done):
@@ -230,6 +243,7 @@ class Writer:
                                       json.dumps(before, separators=(",", ":"), sort_keys=True, ensure_ascii=False))
                 cols["schema"].append(first.get("schema"))
                 cols["written_at"].append(now)
+                cols["batch"].append(batch)
         return pa.Table.from_pydict({f.name: cols.get(f.name, []) for f in lake.ARROW_SCHEMA}, schema=lake.ARROW_SCHEMA)
 
     def _halt(self, *_):
