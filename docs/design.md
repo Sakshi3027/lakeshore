@@ -23,12 +23,12 @@ Postgres WAL -> replication slot -> capture -> Kafka -> lake writer -> Iceberg (
 
 **Kafka** has one topic per source table, keyed by the row's primary key, so every change to a row lands in one partition in order. A primary key change is written as a delete of the old key and an insert of the new one, so both partitions hear about it.
 
-**The lake writer** reads batches, writes them to Iceberg, and stores the Kafka offsets it consumed inside the same Iceberg commit, as snapshot properties. On restart it reads the offsets from the latest snapshot and continues from there. A batch either commits with its offsets or not at all, so a crash can't write it twice. Changes that arrive again from capture are dropped by their source position, which only moves forward per row. Promise 2 rests on these two together.
+**The lake writer** reads the topics, puts transactions back together, and appends whole transactions in batches to one Iceberg table, `shop.changes`, partitioned by source table. Each commit stores the Kafka offsets to resume from as snapshot properties of the same commit. On restart it reads them from the current snapshot and continues from there. A batch either commits with its offsets or not at all, so a crash can't write it twice. The stored offsets never pass a transaction that isn't complete yet, and anything read again after a restart, or repeated in Kafka by a capture restart, is at or below the newest committed source position and is looked up in the table before writing. Promise 2 rests on these together.
 
-The writer keeps two tables per source table:
+The lake has two kinds of table:
 
-- the **changelog**, append only, one row per change with its operation and source position. This is history, and what time travel queries read.
-- the **mirror**, the current state of the table, maintained with upserts and deletes.
+- the **changelog**, `shop.changes`, append only, one row per change with its operation and source position. This is history, and what time travel queries read. It is one table for all source tables because Iceberg commits one table at a time: a transaction that touched orders and payments can only land atomically if both changes are in the same commit.
+- the **mirrors**, one per source table, the current state of that table, maintained from the changelog with upserts and deletes (step 5).
 
 The writer only commits whole source transactions. Promise 4.
 

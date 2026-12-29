@@ -1,7 +1,7 @@
 PY ?= .venv/bin/python
 LAKESHORE ?= .venv/bin/lakeshore
 
-.PHONY: venv up down wipe check load truth test test-lab lint capture-build capture capture-check capture-crash capture-kafka kafka-crash
+.PHONY: venv up down wipe check load truth test test-lab lint capture-build capture capture-check capture-crash capture-kafka kafka-crash write lake-check lake-crash
 
 venv:
 	python3 -m venv .venv && .venv/bin/pip install -q -e ".[dev]"
@@ -50,3 +50,12 @@ capture-kafka: capture-build
 
 kafka-crash: capture-build
 	./scripts/kafka-crash.sh
+
+write:
+	$(LAKESHORE) write
+
+lake-check:
+	$(LAKESHORE) lake-check
+
+lake-crash: capture-build
+	./scripts/lake-crash.sh

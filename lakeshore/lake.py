@@ -1,0 +1,96 @@
+"""The Iceberg side: catalog, the changelog table, and reading it back."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+import pyarrow as pa
+from pyiceberg.catalog.sql import SqlCatalog
+from pyiceberg.partitioning import PartitionField, PartitionSpec
+from pyiceberg.schema import Schema
+from pyiceberg.table import Table
+from pyiceberg.table.sorting import SortField, SortOrder
+from pyiceberg.transforms import IdentityTransform
+from pyiceberg.types import IntegerType, LongType, NestedField, StringType, TimestamptzType
+
+from .config import Lab
+
+NAMESPACE = "shop"
+CHANGES = f"{NAMESPACE}.changes"
+
+# Snapshot properties the writer keeps with every commit. They are what makes a restart
+# exactly once: the data and the position it was read up to land in one atomic commit.
+OFFSETS = "lakeshore.offsets"
+END = "lakeshore.end"
+
+CHANGES_SCHEMA = Schema(
+    NestedField(1, "source_table", StringType(), required=True),
+    NestedField(2, "op", StringType(), required=True),
+    NestedField(3, "end", LongType(), required=True),
+    NestedField(4, "seq", IntegerType(), required=True),
+    NestedField(5, "xid", LongType(), required=True),
+    NestedField(6, "commit_lsn", StringType(), required=True),
+    NestedField(7, "commit_time", TimestamptzType(), required=True),
+    NestedField(8, "key", StringType(), required=True),
+    NestedField(9, "row", StringType(), required=True),
+    NestedField(10, "before", StringType(), required=False),
+    NestedField(11, "schema", StringType(), required=False),
+    NestedField(12, "written_at", TimestamptzType(), required=True),
+)
+
+ARROW_SCHEMA = pa.schema([
+    pa.field("source_table", pa.string(), nullable=False),
+    pa.field("op", pa.string(), nullable=False),
+    pa.field("end", pa.int64(), nullable=False),
+    pa.field("seq", pa.int32(), nullable=False),
+    pa.field("xid", pa.int64(), nullable=False),
+    pa.field("commit_lsn", pa.string(), nullable=False),
+    pa.field("commit_time", pa.timestamp("us", tz="UTC"), nullable=False),
+    pa.field("key", pa.string(), nullable=False),
+    pa.field("row", pa.string(), nullable=False),
+    pa.field("before", pa.string()),
+    pa.field("schema", pa.string()),
+    pa.field("written_at", pa.timestamp("us", tz="UTC"), nullable=False),
+])
+
+
+def catalog(lab: Lab | None = None) -> SqlCatalog:
+    lab = lab or Lab()
+    uri = lab.catalog_dsn.replace("postgresql://", "postgresql+psycopg2://", 1)
+    return SqlCatalog("lake", uri=uri, warehouse=f"s3://{lab.bucket}/warehouse", **{
+        "s3.endpoint": lab.s3_endpoint, "s3.access-key-id": lab.s3_key,
+        "s3.secret-access-key": lab.s3_secret, "s3.region": "us-east-1",
+    })
+
+
+def changes_table(cat: SqlCatalog) -> Table:
+    cat.create_namespace_if_not_exists(NAMESPACE)
+    return cat.create_table_if_not_exists(
+        CHANGES, schema=CHANGES_SCHEMA,
+        partition_spec=PartitionSpec(PartitionField(1, 1000, IdentityTransform(), "source_table")),
+        sort_order=SortOrder(SortField(3), SortField(4)),
+        properties={"write.target-file-size-bytes": str(64 << 20)},
+    )
+
+
+def position(table: Table) -> tuple[dict[str, int], int]:
+    """Kafka offsets and the newest source position committed with the current snapshot."""
+    snap = table.current_snapshot()
+    if snap is None:
+        return {}, 0
+    props = snap.summary.additional_properties
+    return json.loads(props.get(OFFSETS, "{}")), int(props.get(END, "0"))
+
+
+def read_changes(table: Table) -> list[dict[str, Any]]:
+    """The changelog as transactions, in the shape capturecheck compares against the truth log."""
+    rows = table.scan(selected_fields=("source_table", "op", "end", "seq", "xid", "key", "row")).to_arrow()
+    rows = rows.sort_by([("end", "ascending"), ("seq", "ascending")]).to_pylist()
+    txns: list[dict] = []
+    for r in rows:
+        if not txns or txns[-1]["end"] != r["end"]:
+            txns.append({"xid": r["xid"], "end": r["end"], "changes": []})
+        txns[-1]["changes"].append({"op": r["op"], "table": r["source_table"],
+                                    "key": json.loads(r["key"]), "row": json.loads(r["row"])})
+    return txns

@@ -96,6 +96,45 @@ def cmd_topics(args) -> int:
     return 0
 
 
+def cmd_write(args) -> int:
+    from .writer import Writer
+
+    w = Writer(prefix=args.prefix, batch=args.batch, every=args.every,
+               crash_before_commit=args.crash_before_commit, quiet=args.quiet)
+    w.run(seconds=args.seconds, idle_exit=args.idle_exit)
+    return 0
+
+
+def cmd_lake_check(args) -> int:
+    from . import lake
+
+    table = lake.changes_table(lake.catalog())
+    expected = truth.read(args.truth, resolve=verify.resolver(Lab().source_dsn))
+    rows = table.scan(selected_fields=("end", "seq")).to_arrow()
+    pairs = list(zip(rows.column("end").to_pylist(), rows.column("seq").to_pylist(), strict=True))
+    doubled = len(pairs) - len(set(pairs))
+    _, end = lake.position(table)
+    print(f"changelog     {len(pairs)} rows, {len(table.snapshots())} snapshots, committed up to {end}")
+    print(f"rows written twice {doubled}")
+    rep = capturecheck.check(lake.read_changes(table), expected)
+    if doubled:
+        rep.wrong.append((0, f"{doubled} rows written twice"))
+    print(rep.report())
+    print("the lake matches the truth log" if rep.ok else "the lake and the truth log DISAGREE")
+    return 0 if rep.ok else 1
+
+
+def cmd_lake_status(args) -> int:
+    from . import lake
+
+    table = lake.changes_table(lake.catalog())
+    _, end = lake.position(table)
+    snap = table.current_snapshot()
+    total = snap.summary.additional_properties.get("total-records", "0") if snap else "0"
+    print(f"{lake.CHANGES}: {total} rows, {len(table.snapshots())} snapshots, committed up to source position {end}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="lakeshore")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -141,6 +180,24 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--prefix", default="shop")
     s.add_argument("--reset", action="store_true", help="delete every <prefix>.* topic")
     s.set_defaults(fn=cmd_topics)
+
+    s = sub.add_parser("write", help="kafka change topics into the iceberg changelog, exactly once")
+    s.add_argument("--prefix", default="shop")
+    s.add_argument("--batch", type=int, default=500, help="commit after this many transactions")
+    s.add_argument("--every", type=float, default=2.0, help="commit at least this often, in seconds")
+    s.add_argument("--seconds", type=float)
+    s.add_argument("--idle-exit", type=float, help="stop after this many seconds with nothing to read")
+    s.add_argument("--crash-before-commit", type=int, default=0, metavar="N",
+                   help="fault injection: die after writing the files of commit N, before committing it")
+    s.add_argument("--quiet", action="store_true")
+    s.set_defaults(fn=cmd_write)
+
+    s = sub.add_parser("lake-check", help="compare the iceberg changelog with the truth log")
+    s.add_argument("--truth", default="runs/truth.jsonl")
+    s.set_defaults(fn=cmd_lake_check)
+
+    s = sub.add_parser("lake-status", help="how far the lake has got")
+    s.set_defaults(fn=cmd_lake_status)
 
     args = p.parse_args(argv)
     return args.fn(args)

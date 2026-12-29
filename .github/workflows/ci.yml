@@ -57,6 +57,8 @@ jobs:
         run: FRESH=1 LAKESHORE=lakeshore ./scripts/capture-crash.sh
       - name: capture into kafka through kills and a broker restart
         run: FRESH=1 LAKESHORE=lakeshore ./scripts/kafka-crash.sh
+      - name: the whole pipeline into iceberg, with the writer dying before commits
+        run: FRESH=1 LAKESHORE=lakeshore ./scripts/lake-crash.sh
       - run: pytest -q -m lab
       - if: always()
         run: docker compose -f lab/compose.yaml logs --tail 80 s3 kafka source
