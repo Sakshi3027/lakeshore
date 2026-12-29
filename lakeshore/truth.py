@@ -108,7 +108,7 @@ class State:
                 new = tuple(op["row"][c] for c in cols)
                 if new in rows:
                     raise ValueError(f"duplicate {op['table']} row {new}")
-                rows[new] = op["row"]
+                rows[new] = dict(op["row"])  # own copy: schema changes rewrite rows in place
 
     def _ddl(self, ddl: dict[str, Any]) -> None:
         rows = self.tables[ddl["table"]]

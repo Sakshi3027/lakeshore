@@ -74,3 +74,11 @@ def test_compare_names_every_kind_of_difference():
     assert not d.ok
     assert d.missing["orders"] == [("b",)] and d.extra["orders"] == [("c",)] and d.changed["orders"] == [("a",)]
     assert compare(exp, exp).ok
+
+
+def test_replay_leaves_the_log_untouched():
+    txns = [{"ops": [ins("orders", {"id": "a", "notes": "hi"})]},
+            {"ddl": {"kind": "rename_column", "table": "orders", "column": "notes", "to": "note"}}]
+    truth.replay(txns)
+    assert txns[0]["ops"][0]["row"] == {"id": "a", "notes": "hi"}
+    truth.replay(txns)  # a second replay must see the same history

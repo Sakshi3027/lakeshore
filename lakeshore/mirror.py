@@ -28,7 +28,7 @@ from typing import Any
 import psycopg
 import pyarrow as pa
 from pyiceberg.exceptions import NoSuchTableError
-from pyiceberg.expressions import And, EqualTo, GreaterThan, In
+from pyiceberg.expressions import AlwaysTrue, And, EqualTo, GreaterThan, In
 from pyiceberg.schema import Schema
 from pyiceberg.table import Table
 from pyiceberg.types import (
@@ -250,7 +250,7 @@ def apply_table(cat, changes: Table, schemas: dict[str, dict], name: str, lab: L
         mirror = cat.create_table(mirror_name(name), schema=iceberg_schema(cols, key), properties=new_props)
         if upserts:
             txn = mirror.transaction()
-            txn.append(arrow_rows(upserts, cols, key))
+            txn.append(arrow_rows(upserts, cols, key), snapshot_properties=new_props)
             txn.set_properties(new_props)
             txn.commit_transaction()
         res.applied = batch
@@ -277,12 +277,17 @@ def apply_table(cat, changes: Table, schemas: dict[str, dict], name: str, lab: L
                 if row.get(c) is None:
                     row[c] = v
             everything.append(row)
-        txn.overwrite(arrow_rows(everything + upserts, cols, key))
+        # An overwrite is a delete snapshot then an append snapshot. Only the append is a state
+        # a reader should ever time travel to, so only it is tagged with what was applied.
+        txn.delete(AlwaysTrue())
+        txn.append(arrow_rows(everything + upserts, cols, key), snapshot_properties=new_props)
     else:
+        # The last snapshot of the commit carries what it applied, so a time travel read of
+        # any mirror snapshot knows which changelog commits it reflects.
         keys = [k[0] for k in state]
-        txn.delete(In(key[0], keys))
+        txn.delete(In(key[0], keys), snapshot_properties={} if upserts else new_props)
         if upserts:
-            txn.append(arrow_rows(upserts, cols, key))
+            txn.append(arrow_rows(upserts, cols, key), snapshot_properties=new_props)
     txn.set_properties(new_props)
     txn.commit_transaction()
     res.applied = batch
