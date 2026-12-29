@@ -7,6 +7,7 @@ import sys
 
 from . import capturecheck, lab, loadgen, topics, truth, verify
 from .config import Lab
+from .values import normal
 
 
 def cmd_up(args) -> int:
@@ -135,6 +136,61 @@ def cmd_lake_status(args) -> int:
     return 0
 
 
+def cmd_mirror(args) -> int:
+    import time
+
+    from . import mirror
+
+    while True:
+        for r in mirror.run(prefix=args.prefix):
+            if r.changes or not args.follow:
+                extra = ""
+                if r.renames or r.adds:
+                    extra = f", schema: renamed {r.renames} added {r.adds}" + (" (backfilled)" if r.backfilled else "")
+                print(f"{r.table:<10} {r.changes:>6} changes -> {r.upserts} upserts, {r.deletes} deletes, "
+                      f"applied through batch {r.applied}{extra}", flush=True)
+        if not args.follow:
+            return 0
+        time.sleep(args.follow)
+
+
+def cmd_mirror_check(args) -> int:
+    from . import mirror
+
+    actual = {t: {k: normal(r) for k, r in rows.items()} for t, rows in mirror.snapshot().items()}
+    expected = truth.replay(truth.read(args.truth, resolve=verify.resolver(Lab().source_dsn))).normalised()
+    # Postgres sends a table's new shape only with that table's next change, so a column
+    # added after the last change isn't in the mirror yet. Say so, and compare the rest.
+    pending = {}
+    for t, rows in expected.items():
+        have = set().union(*actual[t].values()) if actual[t] else set()
+        want = set().union(*rows.values()) if rows else set()
+        if actual[t] and want - have:
+            pending[t] = sorted(want - have)
+    for t, cols in pending.items():
+        print(f"{t}: {cols} added in the source with no change since; the mirror adds them with the next one")
+        for rows in (expected[t],):
+            for r in rows.values():
+                for c in cols:
+                    r.pop(c, None)
+    diff = verify.compare(expected, actual)
+    print("mirror vs truth log replay")
+    print(diff.report())
+    ok = diff.ok
+    if args.source:
+        source = verify.dump(Lab().source_dsn)
+        for t, cols in pending.items():
+            for r in source[t].values():
+                for c in cols:
+                    r.pop(c, None)
+        diff = verify.compare(source, actual)
+        print("mirror vs postgres right now")
+        print(diff.report())
+        ok = ok and diff.ok
+    print("the mirrors match" if ok else "the mirrors DISAGREE")
+    return 0 if ok else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="lakeshore")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -198,6 +254,16 @@ def main(argv: list[str] | None = None) -> int:
 
     s = sub.add_parser("lake-status", help="how far the lake has got")
     s.set_defaults(fn=cmd_lake_status)
+
+    s = sub.add_parser("mirror", help="apply the changelog to one typed iceberg table per source table")
+    s.add_argument("--prefix", default="shop")
+    s.add_argument("--follow", type=float, default=0, metavar="SECONDS", help="keep applying, this often")
+    s.set_defaults(fn=cmd_mirror)
+
+    s = sub.add_parser("mirror-check", help="compare the mirrors with the truth log replay")
+    s.add_argument("--truth", default="runs/truth.jsonl")
+    s.add_argument("--source", action="store_true", help="also compare with postgres (when no traffic is running)")
+    s.set_defaults(fn=cmd_mirror_check)
 
     args = p.parse_args(argv)
     return args.fn(args)

@@ -25,15 +25,16 @@ class TopicRead:
     schemas: dict[str, dict] = field(default_factory=dict)
 
 
-def read_all(brokers: str, prefix: str = "shop", timeout: float = 10.0) -> list[tuple[str, dict]]:
-    """Every message on <prefix>.* from the start to the current end, as (topic, value)."""
+def read_all(brokers: str, prefix: str = "shop", timeout: float = 10.0, only: str | None = None
+             ) -> list[tuple[str, dict]]:
+    """Every message on <prefix>.* (or just topic `only`) from the start to the current end."""
     consumer = Consumer({"bootstrap.servers": brokers, "group.id": "lakeshore-reader", "enable.auto.commit": False,
                          "log_level": 0})
     try:
         meta = consumer.list_topics(timeout=timeout)
         parts = []
         for name, t in meta.topics.items():
-            if not name.startswith(prefix + "."):
+            if not name.startswith(prefix + ".") or (only and name != only):
                 continue
             for p in t.partitions:
                 low, high = consumer.get_watermark_offsets(TopicPartition(name, p), timeout=timeout)
@@ -90,3 +91,32 @@ def assemble(messages: list[tuple[str, dict]], schema_topic: str = "shop._schema
                 changes.append({k: first[k] for k in ("op", "table", "key", "row") if k in first})
         res.txns.append({"xid": any_msg["xid"], "end": end, "commit_lsn": any_msg["commit_lsn"], "changes": changes})
     return res
+
+
+def schemas(brokers: str, prefix: str = "shop") -> dict[str, dict]:
+    """Schema id -> {"table", "columns"} from the compacted schemas topic."""
+    out: dict[str, dict] = {}
+    consumer = Consumer({"bootstrap.servers": brokers, "group.id": "lakeshore-schemas", "enable.auto.commit": False,
+                         "log_level": 0})
+    try:
+        topic = f"{prefix}._schemas"
+        meta = consumer.list_topics(topic, timeout=10)
+        if topic not in meta.topics or meta.topics[topic].error:
+            return out
+        for p in meta.topics[topic].partitions:
+            low, high = consumer.get_watermark_offsets(TopicPartition(topic, p), timeout=10)
+            if high <= low:
+                continue
+            consumer.assign([TopicPartition(topic, p, low)])
+            while True:
+                msg = consumer.poll(10)
+                if msg is None:
+                    raise TimeoutError("schemas topic stopped answering")
+                if msg.error():
+                    raise RuntimeError(msg.error())
+                out[msg.key().decode()] = json.loads(msg.value())
+                if msg.offset() + 1 >= high:
+                    break
+    finally:
+        consumer.close()
+    return out

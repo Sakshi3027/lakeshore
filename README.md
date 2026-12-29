@@ -20,6 +20,8 @@ make kafka-crash     # kill capture twice and restart the broker mid-run, read t
 make write           # Kafka into the Iceberg changelog, exactly once
 make lake-check      # the changelog against the truth log
 make lake-crash      # the whole pipeline while the writer dies before commits and everything else is killed
+make mirror          # apply the changelog to one typed Iceberg table per source table
+make mirror-check    # the mirrors against the truth log replay and against Postgres
 ```
 
 ## Capture
@@ -43,3 +45,13 @@ Capture only confirms a position to Postgres after Kafka has acknowledged everyt
 The offsets it stores never pass a transaction that isn't complete yet, so a restart reads those messages again instead of losing them. Anything a restart reads twice, and any repeat capture left in Kafka, is at or below the newest committed source position, and is looked up in the table and dropped before it can be written again.
 
 One changelog table for all source tables is deliberate: Iceberg commits one table at a time, so a transaction that touched orders and payments can only land atomically if both changes go into the same commit.
+
+## Mirrors
+
+`lakeshore mirror` keeps one typed Iceberg table per source table, `shop.customers`, `shop.orders` and `shop.payments`, equal to the source. It reads the changelog rows it hasn't applied yet (the writer stamps each row with its commit number), works out the net effect per primary key in commit order, and commits that together with the commit number it applied up to. A crash before the commit changes nothing, so each change is applied once.
+
+The writer makes this safe by never committing a transaction while an older one is still waiting for messages: every change to a row reaches it after the earlier changes to that row, so each row's history lands in the lake in order.
+
+Schema changes in the source become Iceberg schema changes in the same commit. A renamed column keeps its Iceberg field and its history. An added column is added, and when it came with a default, the rows that already existed are filled in with the value Postgres keeps for them (`attmissingval`), because Postgres never sends a change for those rows. Iceberg can widen a decimal but not change its scale, so every numeric column is stored as `decimal(38, 10)`, and the money column widening from `numeric(12,2)` to `numeric(18,4)` costs nothing.
+
+Postgres only describes a table's new shape alongside that table's next change, so a column added to a table that then goes quiet shows up in the mirror with its next change. The check says so instead of hiding it.

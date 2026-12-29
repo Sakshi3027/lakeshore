@@ -8,8 +8,8 @@ jobs:
   unit:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
       - run: pip install -e ".[dev]"
@@ -19,8 +19,8 @@ jobs:
   capture:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
         with:
           go-version-file: capture/go.mod
           cache-dependency-path: capture/go.sum
@@ -31,12 +31,12 @@ jobs:
     runs-on: ubuntu-latest
     needs: [unit, capture]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
       - run: pip install -e ".[dev]"
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v6
         with:
           go-version-file: capture/go.mod
           cache-dependency-path: capture/go.sum
@@ -57,7 +57,7 @@ jobs:
         run: FRESH=1 LAKESHORE=lakeshore ./scripts/capture-crash.sh
       - name: capture into kafka through kills and a broker restart
         run: FRESH=1 LAKESHORE=lakeshore ./scripts/kafka-crash.sh
-      - name: the whole pipeline into iceberg, with the writer dying before commits
+      - name: the whole pipeline into iceberg and the mirrors, with the writer dying before commits
         run: FRESH=1 LAKESHORE=lakeshore ./scripts/lake-crash.sh
       - run: pytest -q -m lab
       - if: always()
