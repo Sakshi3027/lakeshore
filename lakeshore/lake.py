@@ -25,6 +25,11 @@ CHANGES = f"{NAMESPACE}.changes"
 OFFSETS = "lakeshore.offsets"
 END = "lakeshore.end"
 BATCH = "lakeshore.batch"   # the writer's commit counter, stamped on every row it commits
+NEWEST = "lakeshore.newest-commit"  # source commit time of the newest change committed so far
+
+# Every commit writes a new metadata file. Keep only the recent ones.
+METADATA_RETENTION = {"write.metadata.delete-after-commit.enabled": "true",
+                      "write.metadata.previous-versions-max": "50"}
 
 CHANGES_SCHEMA = Schema(
     NestedField(1, "source_table", StringType(), required=True),
@@ -88,7 +93,7 @@ def changes_table(cat: SqlCatalog) -> Table:
         CHANGES, schema=CHANGES_SCHEMA,
         partition_spec=PartitionSpec(PartitionField(1, 1000, IdentityTransform(), "source_table")),
         sort_order=SortOrder(SortField(3), SortField(4)),
-        properties={"write.target-file-size-bytes": str(64 << 20)},
+        properties={"write.target-file-size-bytes": str(64 << 20)} | METADATA_RETENTION,
     )
 
 

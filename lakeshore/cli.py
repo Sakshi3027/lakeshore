@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 
 from . import capturecheck, lab, loadgen, topics, truth, verify
@@ -255,6 +256,61 @@ def cmd_query(args) -> int:
     return 0
 
 
+def cmd_status(args) -> int:
+    import time
+    from dataclasses import asdict
+
+    from . import status
+
+    sampler = status.Sampler(capture_metrics=args.capture_metrics or None)
+    try:
+        while True:
+            st = sampler.sample()
+            if args.json:
+                print(json.dumps(asdict(st), indent=2))
+            elif args.prometheus:
+                print(status.prometheus(st), end="")
+            else:
+                print(status.text(st))
+            if not args.watch:
+                return 0
+            time.sleep(args.watch)
+            print()
+    finally:
+        sampler.close()
+
+
+def cmd_metrics(args) -> int:
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    from . import status
+
+    sampler = status.Sampler(capture_metrics=args.capture_metrics or None)
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802 - the http.server name
+            body = status.prometheus(sampler.sample()).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; version=0.0.4")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_):
+            pass
+
+    print(f"serving prometheus metrics on :{args.port}/metrics")
+    HTTPServer(("", args.port), Handler).serve_forever()
+    return 0
+
+
+def cmd_dashboard(args) -> int:
+    from . import dashboard
+
+    page = dashboard.write(args.run, args.out)
+    print(f"wrote {page}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="lakeshore")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -361,6 +417,23 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--as-of", help="read the mirrors as they were at this time (ISO, local time if no zone)")
     s.add_argument("--limit", type=int, default=50)
     s.set_defaults(fn=cmd_query)
+
+    s = sub.add_parser("status", help="how far behind each stage is and how fresh the lake is")
+    s.add_argument("--json", action="store_true")
+    s.add_argument("--prometheus", action="store_true")
+    s.add_argument("--watch", type=float, default=0, metavar="SECONDS")
+    s.add_argument("--capture-metrics", default="http://localhost:9201/metrics", help="'' to skip")
+    s.set_defaults(fn=cmd_status)
+
+    s = sub.add_parser("metrics", help="serve the status as prometheus metrics")
+    s.add_argument("--port", type=int, default=9300)
+    s.add_argument("--capture-metrics", default="http://localhost:9201/metrics")
+    s.set_defaults(fn=cmd_metrics)
+
+    s = sub.add_parser("dashboard", help="a static page replaying one chaos run")
+    s.add_argument("--run", default="runs/chaos/seed-1.json")
+    s.add_argument("--out", default="docs/dashboard")
+    s.set_defaults(fn=cmd_dashboard)
 
     args = p.parse_args(argv)
     return args.fn(args)

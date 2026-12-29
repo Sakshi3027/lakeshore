@@ -44,6 +44,7 @@ from . import lake, topics
 from .config import KEYS, TABLES, Lab
 
 APPLIED = "lakeshore.applied-batch"
+NEWEST = "lakeshore.newest-commit"   # source commit time of the newest change the mirror reflects
 COLUMNS = "lakeshore.columns"
 UNCHANGED = {"$unchanged": True}
 SCALE = Decimal(1).scaleb(-10)
@@ -183,9 +184,24 @@ def apply_table(cat, changes: Table, schemas: dict[str, dict], name: str, lab: L
     except NoSuchTableError:
         mirror, applied, cols = None, 0, None
     res.applied = applied
-    rows = changes.scan(row_filter=And(EqualTo("source_table", name), GreaterThan("batch", applied)),
+    # Work from one changelog snapshot: everything up to its batch is applied, even batches
+    # that didn't touch this table, so "caught up to" means the same thing for every mirror.
+    base = changes.current_snapshot()
+    if base is None:
+        return res
+    upto = int(base.summary.additional_properties.get(lake.BATCH, "0"))
+    newest = base.summary.additional_properties.get(lake.NEWEST, "")
+    if upto <= applied:
+        return res
+    rows = changes.scan(snapshot_id=base.snapshot_id,
+                        row_filter=And(EqualTo("source_table", name), GreaterThan("batch", applied)),
                         selected_fields=("op", "end", "seq", "key", "row", "schema", "batch")).to_arrow()
     if rows.num_rows == 0:
+        if mirror is not None:
+            txn = mirror.transaction()
+            txn.set_properties({APPLIED: str(upto), NEWEST: newest})
+            txn.commit_transaction()
+            res.applied = upto
         return res
     rows = rows.sort_by([("batch", "ascending"), ("end", "ascending"), ("seq", "ascending")]).to_pylist()
     first_cols = cols
@@ -240,14 +256,15 @@ def apply_table(cat, changes: Table, schemas: dict[str, dict], name: str, lab: L
                 row[c] = before[c]
         state[new_k] = row
 
-    batch = rows[-1]["batch"]
+    batch = upto
     upserts = [r for r in state.values() if r is not None]
     res.upserts = len(upserts)
     res.deletes = sum(1 for r in state.values() if r is None)
-    new_props = {APPLIED: str(batch), COLUMNS: json.dumps(cols)}
+    new_props = {APPLIED: str(batch), COLUMNS: json.dumps(cols), NEWEST: newest}
 
     if mirror is None:
-        mirror = cat.create_table(mirror_name(name), schema=iceberg_schema(cols, key), properties=new_props)
+        mirror = cat.create_table(mirror_name(name), schema=iceberg_schema(cols, key),
+                                  properties=new_props | lake.METADATA_RETENTION)
         if upserts:
             txn = mirror.transaction()
             txn.append(arrow_rows(upserts, cols, key), snapshot_properties=new_props)

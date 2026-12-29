@@ -64,6 +64,7 @@ class Writer:
         self.table = lake.changes_table(lake.catalog(self.lab))
         self.offsets, self.end = lake.position(self.table)
         self.batch_no = int(lake.snapshot_props(self.table).get(lake.BATCH, "0"))
+        self.newest = lake.snapshot_props(self.table).get(lake.NEWEST, "")
         self.pending: dict[int, Pending] = {}
         self.ready: list[int] = []
         self.position: dict[tuple[str, int], int] = {}
@@ -187,7 +188,9 @@ class Writer:
             self._write_files_then_die(rows)
         if rows.num_rows:
             new_end = max(self.end, max(done))
-            props = {lake.OFFSETS: json.dumps(offsets), lake.END: str(new_end), lake.BATCH: str(self.batch_no + 1)}
+            newest = max([self.newest] + [t.isoformat() for t in rows.column("commit_time").to_pylist()])
+            props = {lake.OFFSETS: json.dumps(offsets), lake.END: str(new_end), lake.BATCH: str(self.batch_no + 1),
+                     lake.NEWEST: newest}
             for attempt in range(10):
                 txn = self.table.transaction()
                 txn.append(rows, snapshot_properties=props)
@@ -202,6 +205,7 @@ class Writer:
                     time.sleep(0.5)
                     self.table.refresh()
             self.batch_no += 1
+            self.newest = newest
             self.end = new_end
             self.offsets = offsets
             self.stats.commits += 1
