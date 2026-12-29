@@ -1,6 +1,6 @@
 {
   "seed": 4,
-  "started": "2026-12-29T03:05:38+00:00",
+  "started": "2026-12-29T04:02:41+00:00",
   "traffic_seconds": 60,
   "faults": [
     {
@@ -41,18 +41,19 @@
     }
   ],
   "starts": {
-    "capture": 3,
+    "capture": 7,
     "writer": 5,
-    "mirror": 2,
+    "mirror": 3,
+    "maintain": 1,
     "load": 3
   },
-  "catch_up_seconds": 11.7,
+  "catch_up_seconds": 12.5,
   "ok": true,
   "promises": [
     {
       "name": "nothing lost",
       "ok": true,
-      "detail": "4355 of 4355 transactions in the changelog, 0 missing, 0 with wrong changes",
+      "detail": "4298 of 4298 transactions in the changelog, 0 missing, 0 with wrong changes",
       "facts": {
         "missing": [],
         "wrong": []
@@ -61,7 +62,7 @@
     {
       "name": "nothing doubled",
       "ok": true,
-      "detail": "6636 changes, 0 written twice, 0 the source never made",
+      "detail": "6494 changes, 0 written twice, 0 the source never made",
       "facts": {
         "doubled": 0
       }
@@ -69,7 +70,7 @@
     {
       "name": "order per row",
       "ok": true,
-      "detail": "2895 rows followed, 0 out of order",
+      "detail": "2828 rows followed, 0 out of order",
       "facts": {
         "out_of_order": []
       }
@@ -77,7 +78,7 @@
     {
       "name": "transactions whole",
       "ok": true,
-      "detail": "4355 transactions, 0 split across lake commits",
+      "detail": "4298 transactions, 0 split across lake commits",
       "facts": {
         "split": []
       }
@@ -85,13 +86,13 @@
     {
       "name": "kafka has everything",
       "ok": true,
-      "detail": "6769 messages, 0 repeats (allowed, readers drop them), 0 transactions missing, 0 incomplete",
+      "detail": "6628 messages, 0 repeats (allowed, readers drop them), 0 transactions missing, 0 incomplete",
       "facts": {}
     },
     {
       "name": "mirror equals source",
       "ok": true,
-      "detail": "customers 460, orders 920, payments 768 rows equal the truth replay",
+      "detail": "customers 429, orders 890, payments 788 rows equal the truth replay",
       "facts": {
         "report": ""
       }

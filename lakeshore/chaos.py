@@ -11,6 +11,8 @@ the mirrors. While traffic with schema changes flows, the harness breaks things:
     restart-catalog             the Iceberg catalog database restarts mid-commit
     pause-storage               S3 storage freezes for a few seconds
 
+Lake maintenance (compaction, snapshot expiry, orphan file deletion) runs throughout.
+
 When traffic ends everything drains, and `lakeshore verify` checks every promise.
 The same seed gives the same schedule, so a failure can be replayed.
 """
@@ -144,6 +146,11 @@ def run(seed: int, *, seconds: float = 60, faults: int = 9, rate: float = 80, ou
                                           "-batch", "200"], work / "capture.log").start(),
         "writer": Supervised("writer", writer_argv, work / "writer.log").start(),
         "mirror": Supervised("mirror", py + ["mirror", "--follow", "1"], work / "mirror.log").start(),
+        # Maintenance runs the whole time, aggressively: compacting under the writer and the
+        # mirrors, expiring snapshots, deleting files nothing points to.
+        "maintain": Supervised("maintain", py + ["maintain", "--every", "4", "--min-files", "4", "--keep-minutes",
+                                                 "0.5", "--keep-last", "8", "--min-age", "20"],
+                               work / "maintain.log").start(),
     }
     time.sleep(3)
     procs["load"] = Supervised(
@@ -166,7 +173,7 @@ def run(seed: int, *, seconds: float = 60, faults: int = 9, rate: float = 80, ou
     traffic_end = time.monotonic()
     log("traffic done, draining")
     _wait_for_capture(Lab(), slot="chaos")
-    for name in ("capture", "writer", "mirror"):
+    for name in ("capture", "writer", "mirror", "maintain"):
         procs[name].stop()
     subprocess.run(py + ["write", "--idle-exit", "8", "--quiet"], cwd=ROOT, check=True,
                    stdout=(work / "writer.log").open("a"), stderr=subprocess.STDOUT)
@@ -238,7 +245,8 @@ def _drop_slot(lab_: Lab, slot: str) -> None:
 def summary(results: list[dict]) -> str:
     lines = ["# Chaos runs", "",
              "Each run sends traffic with schema changes through the whole pipeline for a minute while a seeded "
-             "random schedule of faults hits it, then drains and checks every promise with `lakeshore verify`. "
+             "random schedule of faults hits it and lake maintenance (compaction, snapshot expiry, orphan file "
+             "deletion) runs the whole time, then drains and checks every promise with `lakeshore verify`. "
              "Rerun any of them with `lakeshore chaos --seeds <seed>`.", "",
              "| seed | faults injected | restarts (capture / writer / mirror / load) | catch up | verify |",
              "|---|---|---|---|---|"]

@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 
 import pyarrow as pa
 from confluent_kafka import OFFSET_BEGINNING, Consumer, TopicPartition
+from pyiceberg.exceptions import CommitFailedException
 from pyiceberg.expressions import In
 
 from . import lake
@@ -186,10 +187,20 @@ class Writer:
             self._write_files_then_die(rows)
         if rows.num_rows:
             new_end = max(self.end, max(done))
-            txn = self.table.transaction()
-            txn.append(rows, snapshot_properties={lake.OFFSETS: json.dumps(offsets), lake.END: str(new_end),
-                                                  lake.BATCH: str(self.batch_no + 1)})
-            txn.commit_transaction()
+            props = {lake.OFFSETS: json.dumps(offsets), lake.END: str(new_end), lake.BATCH: str(self.batch_no + 1)}
+            for attempt in range(10):
+                txn = self.table.transaction()
+                txn.append(rows, snapshot_properties=props)
+                try:
+                    txn.commit_transaction()
+                    break
+                except CommitFailedException:
+                    # Maintenance rewrote the table under us. Our rows aren't in; add them to
+                    # the new state. Nobody else appends here, so there is nothing to merge.
+                    if attempt == 9:
+                        raise
+                    time.sleep(0.5)
+                    self.table.refresh()
             self.batch_no += 1
             self.end = new_end
             self.offsets = offsets

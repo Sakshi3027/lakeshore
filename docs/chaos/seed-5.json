@@ -1,6 +1,6 @@
 {
   "seed": 5,
-  "started": "2026-12-29T03:07:27+00:00",
+  "started": "2026-12-29T04:04:31+00:00",
   "traffic_seconds": 60,
   "faults": [
     {
@@ -42,17 +42,18 @@
   ],
   "starts": {
     "capture": 3,
-    "writer": 5,
+    "writer": 4,
     "mirror": 2,
+    "maintain": 2,
     "load": 3
   },
-  "catch_up_seconds": 11.9,
+  "catch_up_seconds": 12.7,
   "ok": true,
   "promises": [
     {
       "name": "nothing lost",
       "ok": true,
-      "detail": "4354 of 4354 transactions in the changelog, 0 missing, 0 with wrong changes",
+      "detail": "4308 of 4308 transactions in the changelog, 0 missing, 0 with wrong changes",
       "facts": {
         "missing": [],
         "wrong": []
@@ -61,7 +62,7 @@
     {
       "name": "nothing doubled",
       "ok": true,
-      "detail": "6596 changes, 0 written twice, 0 the source never made",
+      "detail": "6478 changes, 0 written twice, 0 the source never made",
       "facts": {
         "doubled": 0
       }
@@ -69,7 +70,7 @@
     {
       "name": "order per row",
       "ok": true,
-      "detail": "2793 rows followed, 0 out of order",
+      "detail": "2816 rows followed, 0 out of order",
       "facts": {
         "out_of_order": []
       }
@@ -77,7 +78,7 @@
     {
       "name": "transactions whole",
       "ok": true,
-      "detail": "4354 transactions, 0 split across lake commits",
+      "detail": "4308 transactions, 0 split across lake commits",
       "facts": {
         "split": []
       }
@@ -85,13 +86,13 @@
     {
       "name": "kafka has everything",
       "ok": true,
-      "detail": "6744 messages, 0 repeats (allowed, readers drop them), 0 transactions missing, 0 incomplete",
+      "detail": "6603 messages, 0 repeats (allowed, readers drop them), 0 transactions missing, 0 incomplete",
       "facts": {}
     },
     {
       "name": "mirror equals source",
       "ok": true,
-      "detail": "customers 397, orders 893, payments 799 rows equal the truth replay",
+      "detail": "customers 410, orders 935, payments 795 rows equal the truth replay",
       "facts": {
         "report": ""
       }

@@ -27,7 +27,7 @@ from typing import Any
 
 import psycopg
 import pyarrow as pa
-from pyiceberg.exceptions import NoSuchTableError
+from pyiceberg.exceptions import CommitFailedException, NoSuchTableError, ValidationException
 from pyiceberg.expressions import AlwaysTrue, And, EqualTo, GreaterThan, In
 from pyiceberg.schema import Schema
 from pyiceberg.table import Table
@@ -299,7 +299,15 @@ def run(lab: Lab | None = None, prefix: str = "shop") -> list[Result]:
     cat = lake.catalog(lab)
     changes = lake.changes_table(cat)
     schemas = topics.schemas(lab.kafka, prefix)
-    return [apply_table(cat, changes, schemas, t, lab) for t in TABLES]
+    results = []
+    for t in TABLES:
+        try:
+            results.append(apply_table(cat, changes, schemas, t, lab))
+        except (CommitFailedException, ValidationException):
+            # Maintenance rewrote the mirror while we worked. Nothing of ours landed; the next
+            # round starts again from the batch the mirror says it has applied.
+            results.append(Result(t))
+    return results
 
 
 def snapshot(lab: Lab | None = None) -> dict[str, dict[tuple, dict]]:
