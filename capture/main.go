@@ -88,6 +88,7 @@ type capturer struct {
 	unsynced int
 	flushed  time.Time
 	walEnd   pglogrepl.LSN
+	idleEnd  pglogrepl.LSN
 	txns     int
 	changes  int
 	skipped  int
@@ -195,6 +196,12 @@ func (c *capturer) copyData(ctx context.Context, data []byte) error {
 			return err
 		}
 		c.walEnd = ka.ServerWALEnd
+		// A keepalive carries the position the walsender has sent everything up to, and it
+		// arrives after all of those messages. So when nothing is buffered or unflushed,
+		// everything before it is either durable or wasn't for us.
+		if ka.ServerWALEnd > c.idleEnd {
+			c.idleEnd = ka.ServerWALEnd
+		}
 		if ka.ReplyRequested {
 			return c.status(false)
 		}
@@ -322,8 +329,13 @@ func (c *capturer) flush() error {
 }
 
 // status tells Postgres how far we are durable. Postgres may then recycle WAL before it.
+// With no transaction in flight it confirms up to the last keepalive too: otherwise WAL
+// written for other tables or databases would pile up behind an idle slot forever.
 func (c *capturer) status(reply bool) error {
 	pos := pglogrepl.LSN(c.sink.Last())
+	if c.cur == nil && c.unsynced == 0 && c.idleEnd > pos {
+		pos = c.idleEnd
+	}
 	return pglogrepl.SendStandbyStatusUpdate(context.Background(), c.repl, pglogrepl.StandbyStatusUpdate{
 		WALWritePosition: pos, WALFlushPosition: pos, WALApplyPosition: pos, ReplyRequested: reply,
 	})
