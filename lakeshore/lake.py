@@ -8,6 +8,7 @@ from typing import Any
 
 import pyarrow as pa
 from pyiceberg.catalog.sql import SqlCatalog
+from pyiceberg.exceptions import CommitFailedException
 from pyiceberg.partitioning import PartitionField, PartitionSpec
 from pyiceberg.schema import Schema
 from pyiceberg.table import Table
@@ -45,6 +46,7 @@ CHANGES_SCHEMA = Schema(
     NestedField(11, "schema", StringType(), required=False),
     NestedField(12, "written_at", TimestamptzType(), required=True),
     NestedField(13, "batch", LongType(), required=True),
+    NestedField(14, "part", IntegerType(), required=False),  # 1 for the insert half of a key change
 )
 
 ARROW_SCHEMA = pa.schema([
@@ -61,6 +63,7 @@ ARROW_SCHEMA = pa.schema([
     pa.field("schema", pa.string()),
     pa.field("written_at", pa.timestamp("us", tz="UTC"), nullable=False),
     pa.field("batch", pa.int64(), nullable=False),
+    pa.field("part", pa.int32()),
 ])
 
 
@@ -109,13 +112,47 @@ def snapshot_props(table: Table) -> dict[str, str]:
 
 
 def read_changes(table: Table) -> list[dict[str, Any]]:
-    """The changelog as transactions, in the shape capturecheck compares against the truth log."""
-    rows = table.scan(selected_fields=("source_table", "op", "end", "seq", "xid", "key", "row")).to_arrow()
-    rows = rows.sort_by([("end", "ascending"), ("seq", "ascending")]).to_pylist()
+    """The changelog as transactions, in the shape capturecheck compares against the truth log.
+
+    A key change written by two workers is two rows, a delete of the old key and an insert
+    of the new one, sharing a position; they are put back together as one update here."""
+    rows = table.scan(selected_fields=("source_table", "op", "end", "seq", "part", "xid", "key", "row")).to_arrow()
+    return as_transactions(rows.sort_by([("end", "ascending"), ("seq", "ascending"), ("part", "ascending")])
+                           .to_pylist())
+
+
+def as_transactions(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Changelog rows, ordered by position, grouped back into transactions."""
     txns: list[dict] = []
     for r in rows:
         if not txns or txns[-1]["end"] != r["end"]:
             txns.append({"xid": r["xid"], "end": r["end"], "changes": []})
-        txns[-1]["changes"].append({"op": r["op"], "table": r["source_table"],
-                                    "key": json.loads(r["key"]), "row": json.loads(r["row"])})
+        change = {"op": r["op"], "table": r["source_table"], "key": json.loads(r["key"]), "row": json.loads(r["row"])}
+        prev = txns[-1]["changes"][-1] if txns[-1]["changes"] else None
+        if r["part"] == 1 and prev is not None and prev.get("_seq") == r["seq"]:
+            prev.update(op="update", row=change["row"])
+            continue
+        change["_seq"] = r["seq"]
+        txns[-1]["changes"].append(change)
+    for t in txns:
+        for c in t["changes"]:
+            c.pop("_seq", None)
     return txns
+
+
+def commit_offsets(table: Table, offsets: dict[str, int]) -> None:
+    """A commit with no rows that only moves the Kafka offsets, keeping every other position."""
+    props = {k: v for k, v in snapshot_props(table).items() if k.startswith("lakeshore.")}
+    props[OFFSETS] = json.dumps(offsets)
+    empty = pa.Table.from_pydict({f.name: [] for f in ARROW_SCHEMA}, schema=ARROW_SCHEMA)
+    for attempt in range(10):
+        try:
+            txn = table.transaction()
+            txn.append(empty, snapshot_properties=props)
+            txn.commit_transaction()
+            return
+        except CommitFailedException:
+            if attempt == 9:
+                raise
+            time.sleep(0.5)
+            table.refresh()

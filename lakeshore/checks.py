@@ -56,9 +56,10 @@ class Report:
 
 
 def _changelog(table) -> list[dict]:
-    fields = ("source_table", "op", "end", "seq", "batch", "xid", "key", "row")
+    fields = ("source_table", "op", "end", "seq", "part", "batch", "xid", "key", "row")
     rows = table.scan(selected_fields=fields).to_arrow()
-    return rows.sort_by([("batch", "ascending"), ("end", "ascending"), ("seq", "ascending")]).to_pylist()
+    return rows.sort_by([("batch", "ascending"), ("end", "ascending"), ("seq", "ascending"),
+                         ("part", "ascending")]).to_pylist()
 
 
 def order_per_row(rows: list[dict]) -> list[tuple]:
@@ -169,7 +170,7 @@ def run(truth_path: str, *, lab: Lab | None = None, kafka: bool = False, source:
     mark = marks[-1] if marks else None
     covered = {t["seq"] for t in txns if mark and topics.visible(t["xid"], mark["snapshot"])}
     cap = capturecheck.check(lake.read_changes(changes), txns, covered)
-    pairs = [(r["end"], r["seq"]) for r in rows]
+    pairs = [(r["end"], r["seq"], r["part"] or 0) for r in rows]
     doubled = len(pairs) - len(set(pairs))
 
     rep.add("nothing lost", not cap.missing and not cap.wrong,

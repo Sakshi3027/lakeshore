@@ -1,0 +1,773 @@
+{
+  "seed": 1,
+  "started": "2026-12-31T02:35:33+00:00",
+  "traffic_seconds": 60,
+  "faults": [
+    {
+      "at": 6.7,
+      "kind": "restart-kafka",
+      "t": 9.7
+    },
+    {
+      "at": 10.1,
+      "kind": "restart-source",
+      "t": 13.2
+    },
+    {
+      "at": 15.7,
+      "kind": "restart-catalog",
+      "t": 23.8
+    },
+    {
+      "at": 24.2,
+      "kind": "writer-dies-before-commit",
+      "t": 27.2
+    },
+    {
+      "at": 28.6,
+      "kind": "kill-load",
+      "t": 31.6
+    },
+    {
+      "at": 35.5,
+      "kind": "kill-capture",
+      "t": 38.5
+    },
+    {
+      "at": 38.7,
+      "kind": "pause-storage",
+      "t": 41.7
+    },
+    {
+      "at": 46.0,
+      "kind": "kill-writer",
+      "t": 49.0
+    },
+    {
+      "at": 52.7,
+      "kind": "kill-mirror",
+      "t": 55.7
+    }
+  ],
+  "starts": {
+    "capture": 3,
+    "coordinator": 4,
+    "worker-0": 1,
+    "worker-1": 2,
+    "mirror": 4,
+    "maintain": 1,
+    "load": 9
+  },
+  "catch_up_seconds": 3.5,
+  "ok": true,
+  "promises": [
+    {
+      "name": "nothing lost",
+      "ok": true,
+      "detail": "3454 of 3454 transactions in the changelog, 0 missing, 0 with wrong changes",
+      "facts": {
+        "missing": [],
+        "wrong": []
+      }
+    },
+    {
+      "name": "nothing doubled",
+      "ok": true,
+      "detail": "5360 changes, 0 written twice, 0 the source never made",
+      "facts": {
+        "doubled": 0
+      }
+    },
+    {
+      "name": "order per row",
+      "ok": true,
+      "detail": "2404 rows followed, 0 out of order",
+      "facts": {
+        "out_of_order": []
+      }
+    },
+    {
+      "name": "transactions whole",
+      "ok": true,
+      "detail": "3458 transactions, 0 split across lake commits",
+      "facts": {
+        "split": []
+      }
+    },
+    {
+      "name": "kafka has everything",
+      "ok": true,
+      "detail": "5937 messages, 577 repeats (allowed, readers drop them), 0 transactions missing, 0 incomplete",
+      "facts": {}
+    },
+    {
+      "name": "mirror equals source",
+      "ok": true,
+      "detail": "customers 322, orders 777, payments 672 rows equal the truth replay",
+      "facts": {
+        "report": ""
+      }
+    },
+    {
+      "name": "mirror equals postgres",
+      "ok": true,
+      "detail": "every row equals Postgres right now",
+      "facts": {}
+    },
+    {
+      "name": "schema changes flow",
+      "ok": true,
+      "detail": "4 of 4 captured at their own commit, 4 schema changes in the mirrors",
+      "facts": {}
+    },
+    {
+      "name": "backfill exact",
+      "ok": true,
+      "detail": "0 existing rows copied at 0/1961880, equal to the 0 transactions the snapshot saw, 0 copied twice",
+      "facts": {}
+    },
+    {
+      "name": "time travel",
+      "ok": true,
+      "detail": "17 past mirror snapshots equal the replay up to what they applied",
+      "facts": {}
+    }
+  ],
+  "traffic_end": 61.7,
+  "samples": [
+    {
+      "t": 0.01,
+      "slot_kb": null,
+      "writer_lag": 0,
+      "fresh": {},
+      "unreachable": [
+        "capture"
+      ]
+    },
+    {
+      "t": 1.12,
+      "slot_kb": 0.0,
+      "writer_lag": 0,
+      "fresh": {},
+      "unreachable": [
+        "capture"
+      ]
+    },
+    {
+      "t": 2.13,
+      "slot_kb": 0.0,
+      "writer_lag": 0,
+      "fresh": {},
+      "unreachable": []
+    },
+    {
+      "t": 3.13,
+      "slot_kb": 0.0,
+      "writer_lag": 0,
+      "fresh": {},
+      "unreachable": []
+    },
+    {
+      "t": 4.13,
+      "slot_kb": 0.0,
+      "writer_lag": 0,
+      "fresh": {},
+      "unreachable": []
+    },
+    {
+      "t": 5.13,
+      "slot_kb": 14.5,
+      "writer_lag": 101,
+      "fresh": {
+        "changelog": null
+      },
+      "unreachable": []
+    },
+    {
+      "t": 6.13,
+      "slot_kb": 6.6,
+      "writer_lag": 204,
+      "fresh": {
+        "changelog": null
+      },
+      "unreachable": []
+    },
+    {
+      "t": 7.13,
+      "slot_kb": 4.5,
+      "writer_lag": 344,
+      "fresh": {
+        "changelog": null
+      },
+      "unreachable": []
+    },
+    {
+      "t": 8.13,
+      "slot_kb": 0.5,
+      "writer_lag": 474,
+      "fresh": {
+        "changelog": null
+      },
+      "unreachable": []
+    },
+    {
+      "t": 9.13,
+      "slot_kb": 8.5,
+      "writer_lag": 571,
+      "fresh": {
+        "changelog": null
+      },
+      "unreachable": []
+    },
+    {
+      "t": 10.13,
+      "slot_kb": 16.2,
+      "writer_lag": null,
+      "fresh": {
+        "changelog": null
+      },
+      "unreachable": [
+        "kafka"
+      ]
+    },
+    {
+      "t": 11.13,
+      "slot_kb": 365.6,
+      "writer_lag": null,
+      "fresh": {
+        "changelog": null
+      },
+      "unreachable": [
+        "kafka"
+      ]
+    },
+    {
+      "t": 12.13,
+      "slot_kb": 416.9,
+      "writer_lag": null,
+      "fresh": {
+        "changelog": null
+      },
+      "unreachable": [
+        "kafka"
+      ]
+    },
+    {
+      "t": 14.17,
+      "slot_kb": null,
+      "writer_lag": null,
+      "fresh": {},
+      "unreachable": [
+        "source",
+        "kafka"
+      ]
+    },
+    {
+      "t": 16.23,
+      "slot_kb": null,
+      "writer_lag": null,
+      "fresh": {},
+      "unreachable": [
+        "source",
+        "kafka"
+      ]
+    },
+    {
+      "t": 18.34,
+      "slot_kb": null,
+      "writer_lag": null,
+      "fresh": {},
+      "unreachable": [
+        "source",
+        "kafka"
+      ]
+    },
+    {
+      "t": 20.37,
+      "slot_kb": null,
+      "writer_lag": null,
+      "fresh": {},
+      "unreachable": [
+        "source",
+        "kafka"
+      ]
+    },
+    {
+      "t": 22.4,
+      "slot_kb": null,
+      "writer_lag": null,
+      "fresh": {},
+      "unreachable": [
+        "source",
+        "kafka",
+        "lake"
+      ]
+    },
+    {
+      "t": 24.1,
+      "slot_kb": 715.1,
+      "writer_lag": null,
+      "fresh": {
+        "changelog": null
+      },
+      "unreachable": [
+        "kafka",
+        "lake"
+      ]
+    },
+    {
+      "t": 25.1,
+      "slot_kb": 821.4,
+      "writer_lag": 676,
+      "fresh": {
+        "changelog": null
+      },
+      "unreachable": []
+    },
+    {
+      "t": 26.1,
+      "slot_kb": 923.1,
+      "writer_lag": 676,
+      "fresh": {
+        "changelog": null
+      },
+      "unreachable": []
+    },
+    {
+      "t": 27.1,
+      "slot_kb": 981.3,
+      "writer_lag": 676,
+      "fresh": {
+        "changelog": null
+      },
+      "unreachable": []
+    },
+    {
+      "t": 28.1,
+      "slot_kb": 1041.8,
+      "writer_lag": 676,
+      "fresh": {
+        "changelog": null
+      },
+      "unreachable": []
+    },
+    {
+      "t": 29.1,
+      "slot_kb": 1090.9,
+      "writer_lag": 708,
+      "fresh": {
+        "changelog": null
+      },
+      "unreachable": [
+        "capture"
+      ]
+    },
+    {
+      "t": 30.1,
+      "slot_kb": 1141.3,
+      "writer_lag": 708,
+      "fresh": {
+        "changelog": null
+      },
+      "unreachable": [
+        "capture"
+      ]
+    },
+    {
+      "t": 31.1,
+      "slot_kb": 87.2,
+      "writer_lag": 2317,
+      "fresh": {
+        "changelog": 20.737
+      },
+      "unreachable": []
+    },
+    {
+      "t": 32.1,
+      "slot_kb": 0.0,
+      "writer_lag": 2531,
+      "fresh": {
+        "changelog": 21.224,
+        "customers": 21.224,
+        "orders": 21.224,
+        "payments": 21.224
+      },
+      "unreachable": []
+    },
+    {
+      "t": 33.11,
+      "slot_kb": 12.1,
+      "writer_lag": 2557,
+      "fresh": {
+        "changelog": 22.747,
+        "customers": 22.747,
+        "orders": 22.747,
+        "payments": 22.747
+      },
+      "unreachable": []
+    },
+    {
+      "t": 34.11,
+      "slot_kb": 1.3,
+      "writer_lag": 2676,
+      "fresh": {
+        "changelog": 23.732,
+        "customers": 23.732,
+        "orders": 23.732,
+        "payments": 23.732
+      },
+      "unreachable": []
+    },
+    {
+      "t": 35.11,
+      "slot_kb": 9.4,
+      "writer_lag": 2808,
+      "fresh": {
+        "changelog": 24.731,
+        "customers": 24.731,
+        "orders": 24.731,
+        "payments": 24.731
+      },
+      "unreachable": []
+    },
+    {
+      "t": 36.11,
+      "slot_kb": 7.6,
+      "writer_lag": 2911,
+      "fresh": {
+        "changelog": 25.73,
+        "customers": 25.73,
+        "orders": 25.73,
+        "payments": 25.73
+      },
+      "unreachable": []
+    },
+    {
+      "t": 37.11,
+      "slot_kb": 151.4,
+      "writer_lag": 3041,
+      "fresh": {
+        "changelog": 26.73,
+        "customers": 26.73,
+        "orders": 26.73,
+        "payments": 26.73
+      },
+      "unreachable": []
+    },
+    {
+      "t": 38.11,
+      "slot_kb": 12.1,
+      "writer_lag": 3163,
+      "fresh": {
+        "changelog": 27.748,
+        "customers": 27.748,
+        "orders": 27.748,
+        "payments": 27.748
+      },
+      "unreachable": []
+    },
+    {
+      "t": 39.11,
+      "slot_kb": 38.8,
+      "writer_lag": 3190,
+      "fresh": {
+        "changelog": 28.743,
+        "customers": 28.743,
+        "orders": 28.743,
+        "payments": 28.743
+      },
+      "unreachable": [
+        "capture"
+      ]
+    },
+    {
+      "t": 40.11,
+      "slot_kb": 11.5,
+      "writer_lag": 3419,
+      "fresh": {
+        "changelog": 29.73,
+        "customers": 29.73,
+        "orders": 29.73,
+        "payments": 29.73
+      },
+      "unreachable": []
+    },
+    {
+      "t": 41.11,
+      "slot_kb": 6.6,
+      "writer_lag": 3529,
+      "fresh": {
+        "changelog": 30.731,
+        "customers": 30.731,
+        "orders": 30.731,
+        "payments": 30.731
+      },
+      "unreachable": []
+    },
+    {
+      "t": 42.11,
+      "slot_kb": 2.7,
+      "writer_lag": 4274,
+      "fresh": {
+        "changelog": 31.73,
+        "customers": 31.73,
+        "orders": 31.73,
+        "payments": 31.73
+      },
+      "unreachable": []
+    },
+    {
+      "t": 47.08,
+      "slot_kb": 17.8,
+      "writer_lag": 4278,
+      "fresh": {
+        "changelog": 36.727,
+        "customers": 36.727,
+        "orders": 36.727,
+        "payments": 36.727
+      },
+      "unreachable": []
+    },
+    {
+      "t": 48.08,
+      "slot_kb": 2.0,
+      "writer_lag": 3099,
+      "fresh": {
+        "changelog": 6.239,
+        "customers": 37.707,
+        "orders": 37.707,
+        "payments": 37.707
+      },
+      "unreachable": []
+    },
+    {
+      "t": 49.08,
+      "slot_kb": 10.7,
+      "writer_lag": 254,
+      "fresh": {
+        "changelog": 1.004,
+        "customers": 7.242,
+        "orders": 7.242,
+        "payments": 38.711
+      },
+      "unreachable": []
+    },
+    {
+      "t": 50.08,
+      "slot_kb": 5.5,
+      "writer_lag": 360,
+      "fresh": {
+        "changelog": 2.003,
+        "customers": 8.241,
+        "orders": 8.241,
+        "payments": 8.241
+      },
+      "unreachable": []
+    },
+    {
+      "t": 51.08,
+      "slot_kb": 2.9,
+      "writer_lag": 494,
+      "fresh": {
+        "changelog": 3.0,
+        "customers": 3.0,
+        "orders": 9.239,
+        "payments": 9.239
+      },
+      "unreachable": []
+    },
+    {
+      "t": 52.08,
+      "slot_kb": 15.8,
+      "writer_lag": 624,
+      "fresh": {
+        "changelog": 4.015,
+        "customers": 4.015,
+        "orders": 4.015,
+        "payments": 4.015
+      },
+      "unreachable": []
+    },
+    {
+      "t": 53.08,
+      "slot_kb": 6.0,
+      "writer_lag": 742,
+      "fresh": {
+        "changelog": 5.011,
+        "customers": 5.011,
+        "orders": 5.011,
+        "payments": 5.011
+      },
+      "unreachable": []
+    },
+    {
+      "t": 54.08,
+      "slot_kb": 1.8,
+      "writer_lag": 871,
+      "fresh": {
+        "changelog": 6.0,
+        "customers": 6.0,
+        "orders": 6.0,
+        "payments": 6.0
+      },
+      "unreachable": []
+    },
+    {
+      "t": 55.08,
+      "slot_kb": 8.9,
+      "writer_lag": 973,
+      "fresh": {
+        "changelog": 6.999,
+        "customers": 6.999,
+        "orders": 6.999,
+        "payments": 6.999
+      },
+      "unreachable": []
+    },
+    {
+      "t": 56.08,
+      "slot_kb": 6.1,
+      "writer_lag": 1116,
+      "fresh": {
+        "changelog": 7.999,
+        "customers": 7.999,
+        "orders": 7.999,
+        "payments": 7.999
+      },
+      "unreachable": []
+    },
+    {
+      "t": 57.08,
+      "slot_kb": 15.7,
+      "writer_lag": 1243,
+      "fresh": {
+        "changelog": 9.007,
+        "customers": 9.007,
+        "orders": 9.007,
+        "payments": 9.007
+      },
+      "unreachable": []
+    },
+    {
+      "t": 58.08,
+      "slot_kb": 6.0,
+      "writer_lag": 1367,
+      "fresh": {
+        "changelog": 1.125,
+        "customers": 10.028,
+        "orders": 10.028,
+        "payments": 10.028
+      },
+      "unreachable": []
+    },
+    {
+      "t": 59.09,
+      "slot_kb": 1.8,
+      "writer_lag": 258,
+      "fresh": {
+        "changelog": 0.994,
+        "customers": 2.097,
+        "orders": 11.0,
+        "payments": 11.0
+      },
+      "unreachable": []
+    },
+    {
+      "t": 60.09,
+      "slot_kb": 7.4,
+      "writer_lag": 242,
+      "fresh": {
+        "changelog": 1.022,
+        "customers": 3.094,
+        "orders": 3.094,
+        "payments": 3.094
+      },
+      "unreachable": []
+    },
+    {
+      "t": 61.09,
+      "slot_kb": 0.0,
+      "writer_lag": 152,
+      "fresh": {
+        "changelog": 0.414,
+        "customers": 3.333,
+        "orders": 3.333,
+        "payments": 3.333
+      },
+      "unreachable": []
+    },
+    {
+      "t": 62.09,
+      "slot_kb": 0.0,
+      "writer_lag": 50,
+      "fresh": {
+        "changelog": 0.0,
+        "customers": 1.26,
+        "orders": 1.26,
+        "payments": 1.26
+      },
+      "unreachable": []
+    },
+    {
+      "t": 63.09,
+      "slot_kb": 0.0,
+      "writer_lag": 50,
+      "fresh": {
+        "changelog": 0.0,
+        "customers": 1.26,
+        "orders": 1.26,
+        "payments": 1.26
+      },
+      "unreachable": []
+    },
+    {
+      "t": 64.09,
+      "slot_kb": 0.0,
+      "writer_lag": 50,
+      "fresh": {
+        "changelog": 0.0,
+        "customers": 0.0,
+        "orders": 0.0,
+        "payments": 1.26
+      },
+      "unreachable": []
+    },
+    {
+      "t": 65.09,
+      "slot_kb": 0.0,
+      "writer_lag": 50,
+      "fresh": {
+        "changelog": 0.0,
+        "customers": 0.0,
+        "orders": 0.0,
+        "payments": 0.0
+      },
+      "unreachable": []
+    },
+    {
+      "t": 66.09,
+      "slot_kb": 0.0,
+      "writer_lag": 50,
+      "fresh": {
+        "changelog": 0.0,
+        "customers": 0.0,
+        "orders": 0.0,
+        "payments": 0.0
+      },
+      "unreachable": []
+    },
+    {
+      "t": 67.09,
+      "slot_kb": 0.0,
+      "writer_lag": 50,
+      "fresh": {
+        "changelog": 0.0,
+        "customers": 0.0,
+        "orders": 0.0,
+        "payments": 0.0
+      },
+      "unreachable": []
+    }
+  ],
+  "workers": 2
+}

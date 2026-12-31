@@ -48,6 +48,14 @@ These are the places CDC pipelines usually break. The load generator produces ev
 | Money near the column limit | Floats silently round | Decimals end to end, never floats |
 | A replication slot nobody reads | Postgres keeps WAL forever and fills its disk | The slot's lag is watched, and the slot is capped |
 
+## Schema changes, backfill and several writers
+
+**Schema changes as data.** Postgres leaves DDL out of logical replication and only describes a table's new shape alongside that table's next change. An event trigger on `ALTER TABLE` writes the change into the published table `lakeshore_ddl`, inside the same transaction, with the table's full column list and the values Postgres keeps for rows that existed before a column was added (`attmissingval`). The change reaches the stream at exactly its own commit, and the mirrors change shape there, even for a table that sees no writes afterwards.
+
+**Backfill.** Creating a slot can export a snapshot of the database at the slot's consistent point. Capture reads the published tables under that snapshot, through a cursor, as `snapshot` changes, then streams from the slot: everything committed before the consistent point is in the snapshot, everything after comes through the slot. A marker in the sink records the snapshot as complete; a capture that finds its slot without one drops the slot and retakes the snapshot, and a mirror that sees a snapshot from a new consistent point replaces its contents with it. The check replays the truth log with exactly the transactions the snapshot saw (by `txid_current_snapshot()`) and compares.
+
+**Several writers.** Workers own a share of the partitions and write Parquet; one coordinator commits. Over a control topic, each round the coordinator asks what the workers hold, takes the transactions whose messages they hold all of between them (nothing newer than one still waiting), drops any already in the lake, has each worker write its share, and adds every file to one Iceberg commit with the merged offsets. An abandoned round leaves only orphan files; the workers offer the messages again. A key change split across two workers is two changelog rows sharing a position, read back as one update.
+
 ## The answer key
 
 The load generator writes down every transaction it makes, before committing it, with its transaction id, and marks it once the commit succeeds. A transaction left unmarked by a crash is looked up in Postgres with `pg_xact_status`. Replaying the log from empty must give exactly the tables in Postgres; `lakeshore truth` checks this, and CI runs it after killing the generator mid-run. That is what makes it safe to use as the answer key for everything after it.

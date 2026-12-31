@@ -251,6 +251,9 @@ func (s *KafkaSink) MarkSnapshot(m *SnapshotMark) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), s.timeout)
 	defer cancel()
+	if err := s.ensure(ctx, s.markTopic(), 1, map[string]*string{"cleanup.policy": ptr("compact")}); err != nil {
+		return err
+	}
 	return s.client.ProduceSync(ctx, &kgo.Record{Topic: s.markTopic(), Key: []byte(m.Slot), Value: b}).FirstErr()
 }
 

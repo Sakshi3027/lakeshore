@@ -186,6 +186,10 @@ class Writer:
             # Fault injection for the crash test: die after the data files exist but before
             # the commit that would make them part of the table.
             self._write_files_then_die(rows)
+        if not rows.num_rows and offsets != self.offsets:
+            # Only repeats this time: move the offsets past them all the same.
+            lake.commit_offsets(self.table, offsets)
+            self.offsets = offsets
         if rows.num_rows:
             new_end = max(self.end, max(done))
             newest = max([self.newest] + [t.isoformat() for t in rows.column("commit_time").to_pylist()])
@@ -259,6 +263,7 @@ class Writer:
                 cols["schema"].append(first.get("schema"))
                 cols["written_at"].append(now)
                 cols["batch"].append(batch)
+                cols["part"].append(0)
         return pa.Table.from_pydict({f.name: cols.get(f.name, []) for f in lake.ARROW_SCHEMA}, schema=lake.ARROW_SCHEMA)
 
     def _halt(self, *_):

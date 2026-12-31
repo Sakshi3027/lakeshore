@@ -205,10 +205,11 @@ def apply_table(cat, changes: Table, schemas: dict[str, dict], name: str, lab: L
         return res
     rows = changes.scan(snapshot_id=base.snapshot_id,
                         row_filter=And(In("source_table", [name, DDL_TABLE]), GreaterThan("batch", applied)),
-                        selected_fields=("source_table", "op", "end", "seq", "key", "row", "schema", "batch",
-                                         "commit_lsn"),
+                        selected_fields=("source_table", "op", "end", "seq", "part", "key", "row", "schema",
+                                         "batch", "commit_lsn"),
                         ).to_arrow()
-    rows = rows.sort_by([("batch", "ascending"), ("end", "ascending"), ("seq", "ascending")]).to_pylist()
+    rows = rows.sort_by([("batch", "ascending"), ("end", "ascending"), ("seq", "ascending"),
+                         ("part", "ascending")]).to_pylist()
     rows = [r for r in rows if r["source_table"] == name or json.loads(r["row"]).get("table_name") == name]
     if not rows:
         if mirror is not None:

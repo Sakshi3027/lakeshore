@@ -100,6 +100,7 @@ class RunResult:
     promises: list[dict] = field(default_factory=list)
     traffic_end: float = 0
     samples: list[dict] = field(default_factory=list)
+    workers: int = 0
 
 
 def schedule(seed: int, seconds: float, count: int) -> list[Fault]:
@@ -118,9 +119,10 @@ def compose(*args: str) -> None:
 
 
 def run(seed: int, *, seconds: float = 60, faults: int = 9, rate: float = 80, out: Path | None = None,
-        fresh: bool = True, log=print) -> RunResult:
+        fresh: bool = True, workers: int = 0, log=print) -> RunResult:
     out = out or ROOT / "runs" / "chaos"
-    work = out / f"seed-{seed}"
+    name = f"seed-{seed}" + (f"-w{workers}" if workers else "")
+    work = out / name
     if work.exists():
         for f in work.iterdir():
             f.unlink()
@@ -141,12 +143,24 @@ def run(seed: int, *, seconds: float = 60, faults: int = 9, rate: float = 80, ou
         n, crash_next["n"] = crash_next["n"], 0
         return py + ["write", "--batch", "40", "--every", "0.5", "--quiet", "--crash-before-commit", str(n)]
 
+    def coordinator_argv():
+        n, crash_next["n"] = crash_next["n"], 0
+        return py + ["coordinate", "--workers", str(workers), "--every", "0.5", "--timeout", "8",
+                     "--crash-before-commit", str(n)]
+
+    if workers:
+        writers = {"coordinator": (coordinator_argv, "coordinator.log")}
+        writers |= {f"worker-{i}": (py + ["worker", "--index", str(i), "--workers", str(workers)], f"worker-{i}.log")
+                    for i in range(workers)}
+    else:
+        writers = {"writer": (writer_argv, "writer.log")}
+
     started = time.monotonic()
     deadline = started + seconds
     procs = {
         "capture": Supervised("capture", [str(ROOT / "bin" / "capture"), "-sink", "kafka", "-slot", "chaos",
                                           "-batch", "200", "-metrics", ":9201"], work / "capture.log").start(),
-        "writer": Supervised("writer", writer_argv, work / "writer.log").start(),
+        **{k: Supervised(k, argv, work / logname).start() for k, (argv, logname) in writers.items()},
         "mirror": Supervised("mirror", py + ["mirror", "--follow", "1"], work / "mirror.log").start(),
         # Maintenance runs the whole time, aggressively: compacting under the writer and the
         # mirrors, expiring snapshots, deleting files nothing points to.
@@ -172,7 +186,7 @@ def run(seed: int, *, seconds: float = 60, faults: int = 9, rate: float = 80, ou
             time.sleep(wait)
         log(f"  {fault.at:5.1f}s  {fault.kind}")
         hit = round(time.monotonic() - started, 1)
-        inject(fault.kind, procs, crash_next, seed)
+        inject(fault.kind, procs, crash_next, seed + len(done))
         done.append(asdict(fault) | {"t": hit})
 
     while not procs["load"].done():
@@ -191,10 +205,20 @@ def run(seed: int, *, seconds: float = 60, faults: int = 9, rate: float = 80, ou
     time.sleep(2)
     sampling.set()
     sampler.join(10)
-    for name in ("capture", "writer", "mirror", "maintain"):
-        procs[name].stop()
-    subprocess.run(py + ["write", "--idle-exit", "8", "--quiet"], cwd=ROOT, check=True,
-                   stdout=(work / "writer.log").open("a"), stderr=subprocess.STDOUT)
+    for k in ["capture", "mirror", "maintain", *writers]:
+        procs[k].stop()
+    if workers:
+        drainers = [subprocess.Popen(py + ["worker", "--index", str(i), "--workers", str(workers)], cwd=ROOT,
+                                     stdout=(work / f"worker-{i}.log").open("a"), stderr=subprocess.STDOUT)
+                    for i in range(workers)]
+        subprocess.run(py + ["coordinate", "--workers", str(workers), "--every", "0.5", "--idle-exit", "8"],
+                       cwd=ROOT, check=True, stdout=(work / "coordinator.log").open("a"), stderr=subprocess.STDOUT)
+        for d in drainers:
+            d.terminate()
+            d.wait(30)
+    else:
+        subprocess.run(py + ["write", "--idle-exit", "8", "--quiet"], cwd=ROOT, check=True,
+                       stdout=(work / "writer.log").open("a"), stderr=subprocess.STDOUT)
     subprocess.run(py + ["mirror"], cwd=ROOT, check=True, stdout=(work / "mirror.log").open("a"),
                    stderr=subprocess.STDOUT)
     catch_up = caught_up
@@ -206,7 +230,8 @@ def run(seed: int, *, seconds: float = 60, faults: int = 9, rate: float = 80, ou
                        starts={k: p.starts for k, p in procs.items()}, catch_up_seconds=round(catch_up, 1),
                        ok=report.ok, promises=[asdict(p) for p in report.promises],
                        traffic_end=round(traffic_end - started, 1), samples=samples)
-    (out / f"seed-{seed}.json").write_text(json.dumps(asdict(result), indent=2, default=str))
+    result.workers = workers
+    (out / f"{name}.json").write_text(json.dumps(asdict(result), indent=2, default=str))
     log(report.text())
     _drop_slot(Lab(), "chaos")
     return result
@@ -238,14 +263,16 @@ def inject(kind: str, procs: dict[str, Supervised], crash_next: dict, seed: int)
     if kind == "kill-capture":
         procs["capture"].kill()
     elif kind == "kill-writer":
-        procs["writer"].kill()
+        # With several writers, one of them: a worker or the coordinator.
+        names = sorted(k for k in procs if k == "writer" or k == "coordinator" or k.startswith("worker-"))
+        procs[names[seed % len(names)]].kill()
     elif kind == "kill-mirror":
         procs["mirror"].kill()
     elif kind == "kill-load":
         procs["load"].kill()
     elif kind == "writer-dies-before-commit":
         crash_next["n"] = 1 + seed % 3
-        procs["writer"].kill()
+        procs["coordinator" if "coordinator" in procs else "writer"].kill()
     elif kind == "restart-kafka":
         compose("restart", "kafka")
     elif kind == "restart-source":
@@ -289,17 +316,20 @@ def summary(results: list[dict]) -> str:
              "random schedule of faults hits it and lake maintenance (compaction, snapshot expiry, orphan file "
              "deletion) runs the whole time, then drains and checks every promise with `lakeshore verify`. "
              "Rerun any of them with `lakeshore chaos --seeds <seed>`.", "",
-             "| seed | faults injected | restarts (capture / writer / mirror / load) | catch up | verify |",
-             "|---|---|---|---|---|"]
-    for r in sorted(results, key=lambda r: r["seed"]):
+             "| seed | writers | faults injected | restarts (capture / writers / mirror / load) | catch up | verify |",
+             "|---|---|---|---|---|---|"]
+    for r in sorted(results, key=lambda r: (r.get("workers", 0), r["seed"])):
         kinds = ", ".join(f["kind"] for f in r["faults"])
         s = r["starts"]
-        restarts = " / ".join(str(s.get(k, 1) - 1) for k in ("capture", "writer", "mirror", "load"))
+        wr = sum(v - 1 for k, v in s.items() if k == "writer" or k == "coordinator" or k.startswith("worker-"))
+        restarts = " / ".join([str(s.get("capture", 1) - 1), str(wr), str(s.get("mirror", 1) - 1),
+                               str(s.get("load", 1) - 1)])
+        writers = f"{r['workers']} workers + coordinator" if r.get("workers") else "1"
         verdict = "every promise holds" if r["ok"] else "BROKEN: " + ", ".join(
             p["name"] for p in r["promises"] if not p["ok"])
-        lines.append(f"| {r['seed']} | {kinds} | {restarts} | {r['catch_up_seconds']}s | {verdict} |")
+        lines.append(f"| {r['seed']} | {writers} | {kinds} | {restarts} | {r['catch_up_seconds']}s | {verdict} |")
     lines += ["", "## What the last run checked", ""]
-    last = max(results, key=lambda r: r["seed"])
+    last = max(results, key=lambda r: (r.get("workers", 0), r["seed"]))
     for p in last["promises"]:
         lines.append(f"- **{p['name']}**: {p['detail']}")
     return "\n".join(lines) + "\n"

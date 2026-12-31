@@ -61,6 +61,8 @@ jobs:
         run: FRESH=1 LAKESHORE=lakeshore ./scripts/backfill.sh
       - name: chaos, a new seed every run (rerun locally with lakeshore chaos --seeds N)
         run: lakeshore chaos --seeds $(( ${{ github.run_number }} % 1000 )) --seconds 45
+      - name: chaos with two writer workers and a coordinator
+        run: lakeshore chaos --seeds $(( ${{ github.run_number }} % 1000 )) --seconds 45 --workers 2
       - name: dashboard for this run
         if: always()
         run: lakeshore dashboard --run runs/chaos/seed-$(( ${{ github.run_number }} % 1000 )).json --out runs/chaos/dashboard || true

@@ -214,7 +214,7 @@ def cmd_chaos(args) -> int:
     for seed in args.seeds:
         print(f"seed {seed}")
         result = chaos.run(seed, seconds=args.seconds, faults=args.faults, rate=args.rate, out=out,
-                           fresh=not args.no_fresh)
+                           fresh=not args.no_fresh, workers=args.workers)
         ok = ok and result.ok
     if args.summary:
         results = [json_.loads(p.read_text()) for p in sorted(out.glob("seed-*.json"))]
@@ -319,6 +319,22 @@ def cmd_dashboard(args) -> int:
     return 0
 
 
+def cmd_coordinate(args) -> int:
+    from .fleet import Coordinator
+
+    Coordinator(workers=args.workers, every=args.every, timeout=args.timeout,
+                crash_before_commit=args.crash_before_commit, quiet=args.quiet).run(seconds=args.seconds,
+                                                                                    idle_exit=args.idle_exit)
+    return 0
+
+
+def cmd_worker(args) -> int:
+    from .fleet import Worker
+
+    Worker(index=args.index, workers=args.workers, quiet=args.quiet).run()
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="lakeshore")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -409,6 +425,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--out", default="runs/chaos")
     s.add_argument("--summary", metavar="PATH", help="write a markdown summary of every run in --out")
     s.add_argument("--no-fresh", action="store_true", help="don't wipe the lab first")
+    s.add_argument("--workers", type=int, default=0, help="run that many writer workers and a coordinator")
     s.set_defaults(fn=cmd_chaos)
 
     s = sub.add_parser("maintain", help="compact files, expire old snapshots, delete orphan files")
@@ -442,6 +459,23 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--run", default="runs/chaos/seed-1.json")
     s.add_argument("--out", default="docs/dashboard")
     s.set_defaults(fn=cmd_dashboard)
+
+    s = sub.add_parser("coordinate", help="commit what several workers write, one iceberg commit per round")
+    s.add_argument("--workers", type=int, default=2)
+    s.add_argument("--every", type=float, default=1.0, help="seconds between rounds")
+    s.add_argument("--timeout", type=float, default=10.0, help="give up on a round after this many seconds")
+    s.add_argument("--seconds", type=float)
+    s.add_argument("--crash-before-commit", type=int, default=0, metavar="N",
+                   help="fault injection: die with commit N's files written, before committing them")
+    s.add_argument("--idle-exit", type=float, help="stop once no worker has held anything for this long")
+    s.add_argument("--quiet", action="store_true")
+    s.set_defaults(fn=cmd_coordinate)
+
+    s = sub.add_parser("worker", help="read a share of the change topics and write files for the coordinator")
+    s.add_argument("--index", type=int, required=True)
+    s.add_argument("--workers", type=int, default=2)
+    s.add_argument("--quiet", action="store_true")
+    s.set_defaults(fn=cmd_worker)
 
     args = p.parse_args(argv)
     return args.fn(args)
