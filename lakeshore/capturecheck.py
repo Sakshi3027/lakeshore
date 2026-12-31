@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import truth
+from .config import DDL_TABLE
 from .values import normal
 
 UNCHANGED = {"$unchanged": True}
@@ -28,10 +29,15 @@ class CaptureReport:
     wrong: list[tuple[int, str]] = field(default_factory=list)
     unresolved: int = 0                                    # values left as "unchanged"
     changes: int = 0
+    ddl_expected: int = 0                                  # schema changes in the truth log
+    ddl_captured: int = 0                                  # ...that arrived as recorded changes
+    ddl_missing: list[int] = field(default_factory=list)   # truth seqs of schema changes never captured
+    snapshot_rows: int = 0                                 # rows that came from the initial snapshot
 
     @property
     def ok(self) -> bool:
-        return not (self.missing or self.duplicated or self.unknown or self.out_of_order or self.wrong)
+        return not (self.missing or self.duplicated or self.unknown or self.out_of_order or self.wrong
+                    or self.ddl_missing)
 
     def report(self, limit: int = 5) -> str:
         lines = [
@@ -42,7 +48,10 @@ class CaptureReport:
             f"out of order  {len(self.out_of_order)}",
             f"wrong values  {len(self.wrong)}",
             f"left unchanged-marked {self.unresolved}",
+            f"schema changes captured {self.ddl_captured} of {self.ddl_expected}",
         ]
+        if self.snapshot_rows:
+            lines.append(f"rows from the initial snapshot {self.snapshot_rows} (checked separately)")
         for seq, why in self.wrong[:limit]:
             lines.append(f"    seq {seq}: {why}")
         for seq in self.missing[:limit]:
@@ -74,10 +83,29 @@ def _cmp(captured: dict, expected: dict) -> tuple[dict, int]:
 def check(captured: str | Path | list[dict], txns: list[dict]) -> CaptureReport:
     rep = CaptureReport()
     wanted = {t["xid"] & 0xFFFFFFFF: t for t in txns if "ops" in t}
+    ddl_wanted = {t["xid"] & 0xFFFFFFFF: t for t in txns if "ddl" in t}
     rep.expected = len(wanted)
+    rep.ddl_expected = len(ddl_wanted)
     seen: set[int] = set()
+    ddl_seen: set[int] = set()
     last_seq = 0
     for cap in captured if isinstance(captured, list) else load_captured(captured):
+        # Rows from the initial snapshot and recorded schema changes aren't row changes the
+        # truth log made; they are checked on their own.
+        snap = [c for c in cap["changes"] if c["op"] == "snapshot"]
+        ddl = [c for c in cap["changes"] if c["table"] == DDL_TABLE]
+        changes = [c for c in cap["changes"] if c["op"] != "snapshot" and c["table"] != DDL_TABLE]
+        rep.snapshot_rows += len(snap)
+        if ddl and cap["xid"] in ddl_wanted:
+            if cap["xid"] in ddl_seen:
+                rep.duplicated.append(cap["xid"])
+            ddl_seen.add(cap["xid"])
+            rep.ddl_captured += 1
+        if not changes:
+            if ddl and cap["xid"] not in ddl_wanted:
+                rep.unknown.append(cap["xid"])
+            continue
+        cap = dict(cap, changes=changes)
         rep.captured += 1
         rep.changes += len(cap["changes"])
         xid = cap["xid"]
@@ -110,6 +138,7 @@ def check(captured: str | Path | list[dict], txns: list[dict]) -> CaptureReport:
                 rep.wrong.append((exp["seq"], f"change {i} on {e['table']}: columns {cols} differ"))
                 break
     rep.missing = sorted(t["seq"] for x, t in wanted.items() if x not in seen)
+    rep.ddl_missing = sorted(t["seq"] for x, t in ddl_wanted.items() if x not in ddl_seen)
     return rep
 
 

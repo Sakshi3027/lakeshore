@@ -68,10 +68,11 @@ def order_per_row(rows: list[dict]) -> list[tuple]:
     bad = []
     for r in rows:
         key = json.loads(r["key"])
-        touched = [tuple(key[c] for c in KEYS[r["source_table"]])]
+        cols = KEYS.get(r["source_table"], ("id",))
+        touched = [tuple(key[c] for c in cols)]
         if r["op"] != "delete":
             row = json.loads(r["row"])
-            touched.append(tuple(row[c] for c in KEYS[r["source_table"]]))
+            touched.append(tuple(row[c] for c in cols))
         for k in set(touched):
             ident = (r["source_table"], k)
             if ident in last and last[ident] >= r["end"] and last[ident] != r["end"]:
@@ -194,7 +195,7 @@ def run(truth_path: str, *, lab: Lab | None = None, kafka: bool = False, source:
         rep.add("mirror equals postgres", sdiff.ok, "every row equals Postgres right now" if sdiff.ok else
                 sdiff.report())
 
-    rep.promises.append(schema_flow(cat, txns, pending))
+    rep.promises.append(schema_flow(cat, txns, pending, cap))
 
     checked, failures = time_travel(cat, txns, rows, points)
     rep.add("time travel", not failures, f"{checked} past mirror snapshots equal the replay up to what they applied"
@@ -202,7 +203,7 @@ def run(truth_path: str, *, lab: Lab | None = None, kafka: bool = False, source:
     return rep
 
 
-def schema_flow(cat, txns: list[dict], pending: dict[str, list[str]]) -> Promise:
+def schema_flow(cat, txns: list[dict], pending: dict[str, list[str]], cap=None) -> Promise:
     problems, done = [], 0
     for tx in txns:
         ddl = tx.get("ddl")
@@ -227,6 +228,10 @@ def schema_flow(cat, txns: list[dict], pending: dict[str, list[str]]) -> Promise
             done += 1  # a widened type needs nothing in the mirror; values are already compared
     waiting = sum(len(v) for v in pending.values())
     detail = f"{done} schema changes in the mirrors"
+    if cap is not None:
+        detail = f"{cap.ddl_captured} of {cap.ddl_expected} captured at their own commit, " + detail
+        if cap.ddl_missing:
+            problems.append(f"never captured: truth seqs {cap.ddl_missing[:5]}")
     if waiting:
         detail += f", {waiting} waiting on a next change"
     if problems:

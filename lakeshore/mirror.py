@@ -28,7 +28,7 @@ from typing import Any
 import psycopg
 import pyarrow as pa
 from pyiceberg.exceptions import CommitFailedException, NoSuchTableError, ValidationException
-from pyiceberg.expressions import AlwaysTrue, And, EqualTo, GreaterThan, In
+from pyiceberg.expressions import AlwaysTrue, And, GreaterThan, In
 from pyiceberg.schema import Schema
 from pyiceberg.table import Table
 from pyiceberg.types import (
@@ -41,7 +41,7 @@ from pyiceberg.types import (
 )
 
 from . import lake, topics
-from .config import KEYS, TABLES, Lab
+from .config import DDL_TABLE, KEYS, TABLES, Lab
 
 APPLIED = "lakeshore.applied-batch"
 NEWEST = "lakeshore.newest-commit"   # source commit time of the newest change the mirror reflects
@@ -122,15 +122,24 @@ def diff(old: list[dict], new: list[dict]) -> Evolution:
     return ev
 
 
-def missing_value(dsn: str, table: str, col: dict) -> Any:
-    """The value Postgres gives rows that existed before a column was added with a default."""
-    with psycopg.connect(dsn) as conn, conn.cursor() as cur:
-        cur.execute("select atthasmissing, attmissingval::text from pg_attribute "
-                    "where attrelid = %s::regclass and attname = %s", (f"public.{table}", col["name"]))
-        got = cur.fetchone()
-    if not got or not got[0]:
-        return None
-    text = got[1].strip("{}").strip('"')
+def missing_value(dsn: str, table: str, col: dict, recorded: dict | None = None) -> Any:
+    """The value Postgres gives rows that existed before a column was added with a default.
+
+    The DDL event trigger records it at the moment of the change; asking Postgres now is
+    the fallback for a change that arrived without that record."""
+    if recorded is not None:
+        text = recorded.get(col["name"])
+        if text is None:
+            return None
+    else:
+        with psycopg.connect(dsn) as conn, conn.cursor() as cur:
+            cur.execute("select atthasmissing, attmissingval::text from pg_attribute "
+                        "where attrelid = %s::regclass and attname = %s", (f"public.{table}", col["name"]))
+            got = cur.fetchone()
+        if not got or not got[0]:
+            return None
+        text = got[1]
+    text = text.strip("{}").strip('"')
     k = kind(col)
     if k == "bool":
         return text == "t"
@@ -194,16 +203,18 @@ def apply_table(cat, changes: Table, schemas: dict[str, dict], name: str, lab: L
     if upto <= applied:
         return res
     rows = changes.scan(snapshot_id=base.snapshot_id,
-                        row_filter=And(EqualTo("source_table", name), GreaterThan("batch", applied)),
-                        selected_fields=("op", "end", "seq", "key", "row", "schema", "batch")).to_arrow()
-    if rows.num_rows == 0:
+                        row_filter=And(In("source_table", [name, DDL_TABLE]), GreaterThan("batch", applied)),
+                        selected_fields=("source_table", "op", "end", "seq", "key", "row", "schema", "batch"),
+                        ).to_arrow()
+    rows = rows.sort_by([("batch", "ascending"), ("end", "ascending"), ("seq", "ascending")]).to_pylist()
+    rows = [r for r in rows if r["source_table"] == name or json.loads(r["row"]).get("table_name") == name]
+    if not rows:
         if mirror is not None:
             txn = mirror.transaction()
             txn.set_properties({APPLIED: str(upto), NEWEST: newest})
             txn.commit_transaction()
             res.applied = upto
         return res
-    rows = rows.sort_by([("batch", "ascending"), ("end", "ascending"), ("seq", "ascending")]).to_pylist()
     first_cols = cols
     state: dict[tuple, dict | None] = {}
     backfill: dict[str, Any] = {}
@@ -217,7 +228,15 @@ def apply_table(cat, changes: Table, schemas: dict[str, dict], name: str, lab: L
         return found[0] if found else None
 
     for r in rows:
-        new_cols = schemas[r["schema"]]["columns"]
+        recorded = None
+        if r["source_table"] == DDL_TABLE:
+            # A schema change, at the commit where it happened, with the table's new columns.
+            ddl = json.loads(r["row"])
+            if r["op"] != "insert":
+                continue
+            new_cols, recorded = ddl["columns"], ddl.get("missing") or {}
+        else:
+            new_cols = schemas[r["schema"]]["columns"]
         if cols is None:
             cols = new_cols
         elif new_cols != cols:
@@ -228,7 +247,7 @@ def apply_table(cat, changes: Table, schemas: dict[str, dict], name: str, lab: L
                         row[new] = row.pop(old)
                 backfill = {new if c == old else c: v for c, v in backfill.items()}
             for c in ev.adds:
-                value = missing_value(lab.source_dsn, name, c)
+                value = missing_value(lab.source_dsn, name, c, recorded)
                 if value is not None:
                     backfill[c["name"]] = value
                     for row in state.values():
@@ -237,6 +256,8 @@ def apply_table(cat, changes: Table, schemas: dict[str, dict], name: str, lab: L
             res.renames += ev.renames
             res.adds += [c["name"] for c in ev.adds]
             cols = new_cols
+        if recorded is not None:
+            continue
         res.changes += 1
         k = tuple(json.loads(r["key"])[c] for c in key)
         if r["op"] == "delete":

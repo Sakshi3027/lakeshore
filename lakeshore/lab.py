@@ -42,8 +42,11 @@ def check_source(lab: Lab) -> Check:
         published = cur.fetchone()[0]
         cur.execute("select count(*) from pg_class where relname = any(%s) and relreplident = 'f'", (list(TABLES),))
         full = cur.fetchone()[0]
-    ok = wal == "logical" and published == len(TABLES) and full == len(TABLES)
-    return Check("source", ok, f"wal_level={wal}, {published} tables published, {full} with full replica identity")
+        cur.execute("select count(*) from pg_event_trigger where evtname = 'lakeshore_ddl' and evtenabled <> 'D'")
+        ddl = cur.fetchone()[0]
+    ok = wal == "logical" and published >= len(TABLES) and full == len(TABLES) and ddl == 1
+    return Check("source", ok, f"wal_level={wal}, {published} tables published, {full} with full replica identity, "
+                               f"{'schema changes recorded' if ddl else 'NO ddl trigger'}")
 
 
 def check_catalog(lab: Lab) -> Check:

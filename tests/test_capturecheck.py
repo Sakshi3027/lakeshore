@@ -25,6 +25,8 @@ def write(tmp_path, txns):
 GOOD = [
     cap(10, 100, [{"op": "insert", "table": "orders", "key": {"id": "a"},
                    "row": {"id": "a", "total": {"$dec": "5.0"}, "note": "x" * 50}}]),
+    cap(11, 150, [{"op": "insert", "table": "lakeshore_ddl", "key": {"id": 1},
+                   "row": {"id": 1, "table_name": "orders", "columns": []}}]),
     cap(12, 200, [{"op": "update", "table": "orders", "key": {"id": "a"},
                    "row": {"id": "a", "total": {"$dec": "7.00"}, "note": {"$unchanged": True}}}]),
 ]
@@ -39,11 +41,18 @@ def test_a_faithful_capture_passes(tmp_path):
 def test_missing_and_duplicated_transactions_are_caught(tmp_path):
     rep = check(write(tmp_path, [GOOD[0], GOOD[0]]), TRUTH)
     assert rep.missing == [3] and rep.duplicated == [10] and not rep.ok
+    assert rep.ddl_missing == [2]
 
 
 def test_order_and_values_are_checked(tmp_path):
-    assert check(write(tmp_path, [GOOD[1], GOOD[0]]), TRUTH).out_of_order == [1]
+    assert check(write(tmp_path, [GOOD[2], GOOD[0]]), TRUTH).out_of_order == [1]
     bad = json.loads(json.dumps(GOOD))
-    bad[1]["changes"][0]["row"]["total"] = {"$dec": "7.01"}
+    bad[2]["changes"][0]["row"]["total"] = {"$dec": "7.01"}
     rep = check(write(tmp_path, bad), TRUTH)
     assert rep.wrong and "total" in rep.wrong[0][1]
+
+
+def test_a_recorded_schema_change_counts_once_and_snapshot_rows_are_set_aside(tmp_path):
+    snap = cap(0, 50, [{"op": "snapshot", "table": "orders", "key": {"id": "z"}, "row": {"id": "z"}}])
+    rep = check(write(tmp_path, [snap] + GOOD), TRUTH)
+    assert rep.ok and rep.ddl_captured == 1 and rep.snapshot_rows == 1

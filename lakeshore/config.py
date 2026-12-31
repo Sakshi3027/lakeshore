@@ -26,3 +26,7 @@ TABLES = ("customers", "orders", "payments")
 
 # Primary key columns per table. Keys are what a row is, everything else is what it says.
 KEYS = {"customers": ("id",), "orders": ("id",), "payments": ("id",)}
+
+# Schema changes recorded by the event trigger in lab/postgres/init.sql. Published and
+# captured like any table, but describes the other tables rather than being one of them.
+DDL_TABLE = "lakeshore_ddl"
