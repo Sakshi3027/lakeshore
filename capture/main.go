@@ -34,6 +34,9 @@ type config struct {
 	flushEvery  time.Duration
 	statusEvery time.Duration
 	metrics     string
+	snapshot    bool
+	chunk       int
+	dieAfter    int
 }
 
 func main() {
@@ -51,6 +54,9 @@ func main() {
 	flag.DurationVar(&c.flushEvery, "flush-every", 200*time.Millisecond, "flush at least this often")
 	flag.DurationVar(&c.statusEvery, "status-every", 5*time.Second, "report progress to postgres this often")
 	flag.StringVar(&c.metrics, "metrics", "", "serve prometheus metrics on this address, like :9201")
+	flag.BoolVar(&c.snapshot, "snapshot", true, "copy the rows already in the tables when the slot is new")
+	flag.IntVar(&c.chunk, "snapshot-chunk", 1000, "rows per snapshot chunk")
+	flag.IntVar(&c.dieAfter, "die-after-snapshot-chunks", 0, "fault injection: exit after this many snapshot chunks")
 	flag.Parse()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -125,11 +131,10 @@ func run(ctx context.Context, cfg config, sink Sink) error {
 	}
 	defer meta.Close(context.Background())
 
-	_, err = pglogrepl.CreateReplicationSlot(ctx, repl, cfg.slot, "pgoutput",
-		pglogrepl.CreateReplicationSlotOptions{Mode: pglogrepl.LogicalReplication})
-	var pgErr *pgconn.PgError
-	if err != nil && !(errors.As(err, &pgErr) && pgErr.Code == "42710") {
-		return fmt.Errorf("create slot: %w", err)
+	c := &capturer{cfg: cfg, repl: repl, meta: meta, sink: sink, rels: map[uint32]*Relation{},
+		keys: map[string][]string{}, flushed: time.Now(), m: &Metrics{started: time.Now()}}
+	if err := c.ensureSlot(ctx); err != nil {
+		return err
 	}
 
 	start := pglogrepl.LSN(sink.Last())
@@ -141,8 +146,6 @@ func run(ctx context.Context, cfg config, sink Sink) error {
 	}
 	log.Printf("streaming slot %s from %s into %s", cfg.slot, start, cfg.out)
 
-	c := &capturer{cfg: cfg, repl: repl, meta: meta, sink: sink, rels: map[uint32]*Relation{},
-		keys: map[string][]string{}, flushed: time.Now(), m: &Metrics{started: time.Now()}}
 	if cfg.metrics != "" {
 		c.m.serve(cfg.metrics)
 	}
@@ -392,4 +395,59 @@ func (c *capturer) primaryKey(ctx context.Context, schema, table string) ([]stri
 
 func pgIdent(s string) string {
 	return `"` + s + `"`
+}
+
+// ensureSlot creates the slot if there is none, taking the initial snapshot through it. A
+// slot whose snapshot never completed is dropped and made again.
+func (c *capturer) ensureSlot(ctx context.Context) error {
+	exists, err := slotExists(ctx, c.meta, c.cfg.slot)
+	if err != nil {
+		return err
+	}
+	if exists && c.cfg.snapshot {
+		done, err := c.sink.SnapshotDone(c.cfg.slot)
+		if err != nil {
+			return fmt.Errorf("snapshot marker: %w", err)
+		}
+		if !done {
+			log.Printf("slot %s has no completed snapshot; dropping it and starting over", c.cfg.slot)
+			if err := dropSlot(ctx, c.meta, c.cfg.slot); err != nil {
+				return fmt.Errorf("drop slot: %w", err)
+			}
+			exists = false
+		}
+	}
+	if exists {
+		return nil
+	}
+	action := "NOEXPORT_SNAPSHOT"
+	if c.cfg.snapshot {
+		action = "EXPORT_SNAPSHOT"
+	}
+	res, err := pglogrepl.CreateReplicationSlot(ctx, c.repl, c.cfg.slot, "pgoutput",
+		pglogrepl.CreateReplicationSlotOptions{Mode: pglogrepl.LogicalReplication, SnapshotAction: action})
+	var pgErr *pgconn.PgError
+	if err != nil {
+		if errors.As(err, &pgErr) && pgErr.Code == "42710" {
+			return nil // created by another start in the meantime
+		}
+		return fmt.Errorf("create slot: %w", err)
+	}
+	if !c.cfg.snapshot {
+		return nil
+	}
+	cp, err := pglogrepl.ParseLSN(res.ConsistentPoint)
+	if err != nil {
+		return err
+	}
+	started := time.Now()
+	mark, err := c.snapshot(ctx, res.SnapshotName, cp, c.cfg.chunk, c.cfg.dieAfter)
+	if err != nil {
+		return fmt.Errorf("snapshot: %w", err)
+	}
+	if err := c.sink.MarkSnapshot(mark); err != nil {
+		return fmt.Errorf("mark snapshot: %w", err)
+	}
+	log.Printf("snapshot at %s: %d rows in %d chunks, %s", cp, mark.Rows, mark.Chunks, time.Since(started).Round(time.Millisecond))
+	return nil
 }

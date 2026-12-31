@@ -36,6 +36,10 @@ type Sink interface {
 	Flush() error
 	Last() uint64
 	Close() error
+	// SnapshotDone says whether this slot's initial snapshot fully reached the sink.
+	SnapshotDone(slot string) (bool, error)
+	// MarkSnapshot records that it did. Called only after every snapshot row is durable.
+	MarkSnapshot(m *SnapshotMark) error
 }
 
 // FileSink writes one transaction per line. It's the sink capture is tested against
@@ -45,6 +49,7 @@ type FileSink struct {
 	w       *bufio.Writer
 	durable uint64
 	written uint64
+	marks   map[string]bool
 }
 
 func OpenFileSink(path string) (*FileSink, error) {
@@ -52,7 +57,7 @@ func OpenFileSink(path string) (*FileSink, error) {
 	if err != nil {
 		return nil, err
 	}
-	last, keep, err := scanTail(f)
+	last, keep, marks, err := scanTail(f)
 	if err != nil {
 		f.Close()
 		return nil, err
@@ -66,30 +71,51 @@ func OpenFileSink(path string) (*FileSink, error) {
 		f.Close()
 		return nil, err
 	}
-	return &FileSink{f: f, w: bufio.NewWriterSize(f, 1<<20), durable: last, written: last}, nil
+	return &FileSink{f: f, w: bufio.NewWriterSize(f, 1<<20), durable: last, written: last, marks: marks}, nil
 }
 
-func scanTail(f *os.File) (last uint64, keep int64, err error) {
+func scanTail(f *os.File) (last uint64, keep int64, marks map[string]bool, err error) {
 	r := bufio.NewReaderSize(f, 1<<20)
+	marks = map[string]bool{}
 	var off int64
 	for {
 		line, err := r.ReadBytes('\n')
 		if len(line) > 0 && line[len(line)-1] == '\n' {
 			var t struct {
-				End uint64 `json:"end"`
+				End          uint64        `json:"end"`
+				SnapshotDone *SnapshotMark `json:"snapshot_done"`
 			}
-			if json.Unmarshal(bytes.TrimSpace(line), &t) == nil && t.End > last {
-				last = t.End
+			if json.Unmarshal(bytes.TrimSpace(line), &t) == nil {
+				if t.End > last {
+					last = t.End
+				}
+				if t.SnapshotDone != nil {
+					marks[t.SnapshotDone.Slot] = true
+				}
 			}
 			off += int64(len(line))
 		}
 		if err == io.EOF {
-			return last, off, nil
+			return last, off, marks, nil
 		}
 		if err != nil {
-			return 0, 0, err
+			return 0, 0, nil, err
 		}
 	}
+}
+
+func (s *FileSink) SnapshotDone(slot string) (bool, error) { return s.marks[slot], nil }
+
+func (s *FileSink) MarkSnapshot(m *SnapshotMark) error {
+	b, err := json.Marshal(map[string]any{"snapshot_done": m})
+	if err != nil {
+		return err
+	}
+	if _, err := s.w.Write(append(b, '\n')); err != nil {
+		return err
+	}
+	s.marks[m.Slot] = true
+	return s.Flush()
 }
 
 func (s *FileSink) Write(t *Txn) error {

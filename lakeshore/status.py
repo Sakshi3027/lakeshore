@@ -130,7 +130,7 @@ class Sampler:
             for p in topic.partitions:
                 low, high = c.get_watermark_offsets(TopicPartition(name, p), timeout=2, cached=False)
                 total += high - low
-                if not name.endswith("._schemas"):
+                if "._" not in name:
                     lag += max(0, high - stored.get(f"{name}:{p}", low))
             st.topics[name] = total
         st.writer_lag_messages = lag

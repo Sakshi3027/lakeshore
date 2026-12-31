@@ -68,6 +68,8 @@ def assemble(messages: list[tuple[str, dict]], schema_topic: str = "shop._schema
         if topic == schema_topic:
             res.schemas[m.get("table", "") + ":" + str(len(m.get("columns", [])))] = m
             continue
+        if "._" in topic:
+            continue  # capture's own bookkeeping, like the snapshot markers
         res.messages += 1
         ident = (m["seq"], m.get("part", 0))
         if ident in by_end[m["end"]]:
@@ -120,3 +122,19 @@ def schemas(brokers: str, prefix: str = "shop") -> dict[str, dict]:
     finally:
         consumer.close()
     return out
+
+
+def snapshot_marks(brokers: str, prefix: str = "shop") -> list[dict]:
+    """Every completed initial snapshot capture has recorded, newest last."""
+    marks = [m for t, m in read_all(brokers, prefix, only=f"{prefix}._capture") if m]
+    return sorted(marks, key=lambda m: m.get("at", ""))
+
+
+def visible(xid: int, snapshot: str) -> bool:
+    """Whether a transaction's effects are in a snapshot written as txid_current_snapshot()."""
+    xmin, xmax, xip = snapshot.split(":")
+    if xid < int(xmin):
+        return True
+    if xid >= int(xmax):
+        return False
+    return str(xid) not in set(filter(None, xip.split(",")))

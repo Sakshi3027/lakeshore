@@ -82,7 +82,7 @@ class Writer:
         meta = consumer.list_topics(timeout=10)
         parts = []
         for name, topic in sorted(meta.topics.items()):
-            if not name.startswith(self.prefix + ".") or name.endswith("._schemas"):
+            if not name.startswith(self.prefix + ".") or "._" in name:
                 continue
             for p in topic.partitions:
                 start = self.offsets.get(f"{name}:{p}", OFFSET_BEGINNING)
@@ -132,7 +132,7 @@ class Writer:
         meta = consumer.list_topics(timeout=10)
         fresh = [TopicPartition(name, p, OFFSET_BEGINNING)
                  for name, topic in meta.topics.items()
-                 if name.startswith(self.prefix + ".") and not name.endswith("._schemas")
+                 if name.startswith(self.prefix + ".") and "._" not in name
                  for p in topic.partitions if (name, p) not in known]
         if fresh:
             consumer.incremental_assign(fresh)

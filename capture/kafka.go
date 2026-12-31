@@ -54,6 +54,7 @@ type KafkaSink struct {
 	topics     map[string]bool
 	schemas    map[string]bool
 	timeout    time.Duration
+	brokers    []string
 }
 
 func OpenKafkaSink(ctx context.Context, brokers, prefix string, partitions int32, timeout time.Duration) (*KafkaSink, error) {
@@ -69,7 +70,7 @@ func OpenKafkaSink(ctx context.Context, brokers, prefix string, partitions int32
 		return nil, err
 	}
 	s := &KafkaSink{client: client, prefix: prefix, partitions: partitions, topics: map[string]bool{},
-		schemas: map[string]bool{}, timeout: timeout}
+		schemas: map[string]bool{}, timeout: timeout, brokers: strings.Split(brokers, ",")}
 	if err := s.ensure(ctx, s.schemaTopic(), 1, map[string]*string{"cleanup.policy": ptr("compact")}); err != nil {
 		client.Close()
 		return nil, err
@@ -203,6 +204,55 @@ func (s *KafkaSink) Flush() error {
 }
 
 func (s *KafkaSink) Last() uint64 { return s.durable }
+
+func (s *KafkaSink) markTopic() string { return s.prefix + "._capture" }
+
+// SnapshotDone reads the compacted marker topic for this slot's key.
+func (s *KafkaSink) SnapshotDone(slot string) (bool, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), s.timeout)
+	defer cancel()
+	if err := s.ensure(ctx, s.markTopic(), 1, map[string]*string{"cleanup.policy": ptr("compact")}); err != nil {
+		return false, err
+	}
+	ends, err := kadm.NewClient(s.client).ListEndOffsets(ctx, s.markTopic())
+	if err != nil {
+		return false, err
+	}
+	end, ok := ends.Lookup(s.markTopic(), 0)
+	if !ok || end.Err != nil || end.Offset == 0 {
+		return false, nil
+	}
+	reader, err := kgo.NewClient(kgo.SeedBrokers(s.brokers...), kgo.ConsumeTopics(s.markTopic()),
+		kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()))
+	if err != nil {
+		return false, err
+	}
+	defer reader.Close()
+	found, seen := false, int64(0)
+	for seen < end.Offset {
+		fetches := reader.PollFetches(ctx)
+		if err := fetches.Err(); err != nil {
+			return false, err
+		}
+		fetches.EachRecord(func(r *kgo.Record) {
+			seen = r.Offset + 1
+			if string(r.Key) == slot {
+				found = len(r.Value) > 0
+			}
+		})
+	}
+	return found, nil
+}
+
+func (s *KafkaSink) MarkSnapshot(m *SnapshotMark) error {
+	b, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), s.timeout)
+	defer cancel()
+	return s.client.ProduceSync(ctx, &kgo.Record{Topic: s.markTopic(), Key: []byte(m.Slot), Value: b}).FirstErr()
+}
 
 func (s *KafkaSink) Close() error {
 	err := s.Flush()

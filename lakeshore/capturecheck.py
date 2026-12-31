@@ -64,7 +64,9 @@ def load_captured(path: str | Path) -> list[dict]:
     with Path(path).open(encoding="utf-8") as f:
         for raw in f:
             if raw.endswith("\n"):
-                out.append(json.loads(raw))
+                line = json.loads(raw)
+                if "changes" in line:
+                    out.append(line)
     return out
 
 
@@ -80,10 +82,13 @@ def _cmp(captured: dict, expected: dict) -> tuple[dict, int]:
     return filled, n
 
 
-def check(captured: str | Path | list[dict], txns: list[dict]) -> CaptureReport:
+def check(captured: str | Path | list[dict], txns: list[dict], covered: set[int] | None = None) -> CaptureReport:
+    """`covered` is the truth seqs already in the initial snapshot: those arrive as snapshot
+    rows, not as transactions, and are checked by the backfill check instead."""
     rep = CaptureReport()
-    wanted = {t["xid"] & 0xFFFFFFFF: t for t in txns if "ops" in t}
-    ddl_wanted = {t["xid"] & 0xFFFFFFFF: t for t in txns if "ddl" in t}
+    covered = covered or set()
+    wanted = {t["xid"] & 0xFFFFFFFF: t for t in txns if "ops" in t and t["seq"] not in covered}
+    ddl_wanted = {t["xid"] & 0xFFFFFFFF: t for t in txns if "ddl" in t and t["seq"] not in covered}
     rep.expected = len(wanted)
     rep.ddl_expected = len(ddl_wanted)
     seen: set[int] = set()
@@ -93,7 +98,7 @@ def check(captured: str | Path | list[dict], txns: list[dict]) -> CaptureReport:
         # Rows from the initial snapshot and recorded schema changes aren't row changes the
         # truth log made; they are checked on their own.
         snap = [c for c in cap["changes"] if c["op"] == "snapshot"]
-        ddl = [c for c in cap["changes"] if c["table"] == DDL_TABLE]
+        ddl = [c for c in cap["changes"] if c["table"] == DDL_TABLE and c["op"] != "snapshot"]
         changes = [c for c in cap["changes"] if c["op"] != "snapshot" and c["table"] != DDL_TABLE]
         rep.snapshot_rows += len(snap)
         if ddl and cap["xid"] in ddl_wanted:

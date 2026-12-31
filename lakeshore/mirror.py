@@ -44,7 +44,8 @@ from . import lake, topics
 from .config import DDL_TABLE, KEYS, TABLES, Lab
 
 APPLIED = "lakeshore.applied-batch"
-NEWEST = "lakeshore.newest-commit"   # source commit time of the newest change the mirror reflects
+NEWEST = "lakeshore.newest-commit"     # source commit time of the newest change the mirror reflects
+SNAPSHOT = "lakeshore.snapshot"        # consistent point of the initial snapshot the mirror holds
 COLUMNS = "lakeshore.columns"
 UNCHANGED = {"$unchanged": True}
 SCALE = Decimal(1).scaleb(-10)
@@ -204,7 +205,8 @@ def apply_table(cat, changes: Table, schemas: dict[str, dict], name: str, lab: L
         return res
     rows = changes.scan(snapshot_id=base.snapshot_id,
                         row_filter=And(In("source_table", [name, DDL_TABLE]), GreaterThan("batch", applied)),
-                        selected_fields=("source_table", "op", "end", "seq", "key", "row", "schema", "batch"),
+                        selected_fields=("source_table", "op", "end", "seq", "key", "row", "schema", "batch",
+                                         "commit_lsn"),
                         ).to_arrow()
     rows = rows.sort_by([("batch", "ascending"), ("end", "ascending"), ("seq", "ascending")]).to_pylist()
     rows = [r for r in rows if r["source_table"] == name or json.loads(r["row"]).get("table_name") == name]
@@ -218,11 +220,17 @@ def apply_table(cat, changes: Table, schemas: dict[str, dict], name: str, lab: L
     first_cols = cols
     state: dict[tuple, dict | None] = {}
     backfill: dict[str, Any] = {}
+    # A snapshot is a whole picture of the table. When one from a new consistent point
+    # starts (the first one, or a retake after capture died mid snapshot), everything the
+    # mirror held before is replaced by it: a row deleted while no slot existed must not
+    # survive from an older, half written picture.
+    snapshot_cp = mirror.properties.get(SNAPSHOT) if mirror is not None else None
+    reset = False
 
     def current(k: tuple) -> dict | None:
         if k in state:
             return state[k]
-        if mirror is None or cols is None:
+        if mirror is None or cols is None or reset:
             return None
         found = read_mirror(mirror, cols, In(key[0], [k[0]]))
         return found[0] if found else None
@@ -259,6 +267,10 @@ def apply_table(cat, changes: Table, schemas: dict[str, dict], name: str, lab: L
         if recorded is not None:
             continue
         res.changes += 1
+        if r["op"] == "snapshot" and r["commit_lsn"] != snapshot_cp:
+            snapshot_cp, reset = r["commit_lsn"], True
+            state.clear()
+            backfill.clear()
         k = tuple(json.loads(r["key"])[c] for c in key)
         if r["op"] == "delete":
             state[k] = None
@@ -282,6 +294,8 @@ def apply_table(cat, changes: Table, schemas: dict[str, dict], name: str, lab: L
     res.upserts = len(upserts)
     res.deletes = sum(1 for r in state.values() if r is None)
     new_props = {APPLIED: str(batch), COLUMNS: json.dumps(cols), NEWEST: newest}
+    if snapshot_cp:
+        new_props[SNAPSHOT] = snapshot_cp
 
     if mirror is None:
         mirror = cat.create_table(mirror_name(name), schema=iceberg_schema(cols, key),
@@ -301,7 +315,11 @@ def apply_table(cat, changes: Table, schemas: dict[str, dict], name: str, lab: L
                 us.rename_column(old, new)
             for c in [c for c in cols if c["name"] in res.adds]:
                 us.add_column(c["name"], ICEBERG[kind(c)])
-    if backfill and first_cols is not None:
+    if reset:
+        res.backfilled = True
+        txn.delete(AlwaysTrue())
+        txn.append(arrow_rows(upserts, cols, key), snapshot_properties=new_props)
+    elif backfill and first_cols is not None:
         # Rows that existed before the column was added never get a change of their own.
         res.backfilled = True
         renamed = dict(res.renames)

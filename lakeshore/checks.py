@@ -108,14 +108,21 @@ def mirror_vs(expected: dict, actual: dict) -> tuple[verify.Diff, dict[str, list
     return verify.compare(expected, actual), pending
 
 
-def time_travel(cat, txns: list[dict], rows: list[dict], points: int, seed: int = 1) -> tuple[int, list[str]]:
+def time_travel(cat, txns: list[dict], rows: list[dict], points: int, seed: int = 1,
+                covered: set[int] | None = None) -> tuple[int, list[str]]:
     """Read past mirror snapshots and compare each with the truth replayed up to what it had applied.
 
     A mirror snapshot records the changelog commit it applied through. The changelog says
     which source transactions each commit holds, so the expected table is the truth log
     replayed with exactly those transactions (and the schema changes that came before them).
     """
-    xid_batch = {r["xid"] & 0xFFFFFFFF: r["batch"] for r in rows}
+    xid_batch = {r["xid"] & 0xFFFFFFFF: r["batch"] for r in rows if r["op"] != "snapshot"}
+    # The initial snapshot stands in for every transaction it covers, from the commit that
+    # finished writing it. A mirror version taken while it was half written has no single
+    # point in the truth log to compare with, so those are skipped.
+    snap_batches = [r["batch"] for r in rows if r["op"] == "snapshot"]
+    snap_first, snap_last = (min(snap_batches), max(snap_batches)) if snap_batches else (None, None)
+    covered = covered or set()
     checked, failures = 0, []
     rng = random.Random(seed)
     for t in TABLES:
@@ -127,8 +134,13 @@ def time_travel(cat, txns: list[dict], rows: list[dict], points: int, seed: int 
         for snap in sorted(rng.sample(snaps, min(points, len(snaps))), key=lambda s: s.sequence_number):
             props = snap.summary.additional_properties
             applied = int(props[mirror.APPLIED])
+            if snap_first is not None and snap_first <= applied < snap_last:
+                continue
+            with_snapshot = snap_last is not None and applied >= snap_last
             kinds = {c["name"]: mirror.kind(c) for c in json.loads(props[mirror.COLUMNS])}
             included = {x for x, b in xid_batch.items() if b <= applied}
+            if with_snapshot:
+                included |= {tx["xid"] & 0xFFFFFFFF for tx in txns if tx["seq"] in covered}
             top = max((tx["seq"] for tx in txns if "ops" in tx and (tx["xid"] & 0xFFFFFFFF) in included), default=0)
             replay = [tx for tx in txns if ("ops" in tx and (tx["xid"] & 0xFFFFFFFF) in included)
                       or ("ddl" in tx and tx["seq"] < top)]
@@ -150,16 +162,18 @@ def run(truth_path: str, *, lab: Lab | None = None, kafka: bool = False, source:
     lab = lab or Lab()
     rep = Report()
     txns = truth.read(truth_path, resolve=verify.resolver(lab.source_dsn))
-    data_txns = [t for t in txns if "ops" in t]
     cat = lake.catalog(lab)
     changes = lake.changes_table(cat)
     rows = _changelog(changes)
-    cap = capturecheck.check(lake.read_changes(changes), txns)
+    marks = topics.snapshot_marks(lab.kafka)
+    mark = marks[-1] if marks else None
+    covered = {t["seq"] for t in txns if mark and topics.visible(t["xid"], mark["snapshot"])}
+    cap = capturecheck.check(lake.read_changes(changes), txns, covered)
     pairs = [(r["end"], r["seq"]) for r in rows]
     doubled = len(pairs) - len(set(pairs))
 
     rep.add("nothing lost", not cap.missing and not cap.wrong,
-            f"{cap.captured} of {len(data_txns)} transactions in the changelog, {len(cap.missing)} missing, "
+            f"{cap.captured} of {cap.expected} transactions in the changelog, {len(cap.missing)} missing, "
             f"{len(cap.wrong)} with wrong changes", missing=cap.missing[:20], wrong=cap.wrong[:20])
     rep.add("nothing doubled", not doubled and not cap.duplicated and not cap.unknown,
             f"{len(rows)} changes, {doubled} written twice, {len(cap.unknown)} the source never made",
@@ -175,7 +189,7 @@ def run(truth_path: str, *, lab: Lab | None = None, kafka: bool = False, source:
 
     if kafka:
         read = topics.assemble(topics.read_all(lab.kafka), schema_topic="shop._schemas")
-        kc = capturecheck.check(read.txns, txns)
+        kc = capturecheck.check(read.txns, txns, covered)
         rep.add("kafka has everything", kc.ok and not read.incomplete,
                 f"{read.messages} messages, {read.repeats} repeats (allowed, readers drop them), "
                 f"{len(kc.missing)} transactions missing, {len(read.incomplete)} incomplete")
@@ -197,7 +211,9 @@ def run(truth_path: str, *, lab: Lab | None = None, kafka: bool = False, source:
 
     rep.promises.append(schema_flow(cat, txns, pending, cap))
 
-    checked, failures = time_travel(cat, txns, rows, points)
+    if mark:
+        rep.promises.append(backfill(changes, txns, covered, mark))
+    checked, failures = time_travel(cat, txns, rows, points, covered=covered)
     rep.add("time travel", not failures, f"{checked} past mirror snapshots equal the replay up to what they applied"
             + (f", {len(failures)} do not: {failures[:3]}" if failures else ""))
     return rep
@@ -237,3 +253,29 @@ def schema_flow(cat, txns: list[dict], pending: dict[str, list[str]], cap=None) 
     if problems:
         detail += f", problems: {problems}"
     return Promise("schema changes flow", not problems, detail)
+
+
+def backfill(changes, txns: list[dict], covered: set[int], mark: dict) -> Promise:
+    """The initial snapshot must equal the truth log replayed with exactly the transactions
+    the snapshot saw: every row once, every value right, nothing from after it."""
+    from pyiceberg.expressions import And, EqualTo
+
+    got = changes.scan(row_filter=And(EqualTo("op", "snapshot"), EqualTo("commit_lsn", mark["consistent_point"])),
+                       selected_fields=("source_table", "key", "row")).to_arrow().to_pylist()
+    actual: dict[str, dict] = {t: {} for t in TABLES}
+    doubled = 0
+    for r in got:
+        if r["source_table"] not in actual:
+            continue  # the schema change log is copied too, but describes rather than holds data
+        k = tuple(json.loads(r["key"])[c] for c in KEYS[r["source_table"]])
+        doubled += k in actual[r["source_table"]]
+        actual[r["source_table"]][k] = normal(json.loads(r["row"]))
+    expected = truth.replay([t for t in txns if t["seq"] in covered]).normalised()
+    diff = verify.compare(expected, actual)
+    rows = sum(len(v) for v in actual.values())
+    ok = diff.ok and not doubled
+    detail = (f"{rows} existing rows copied at {mark['consistent_point']}, equal to the {len(covered)} "
+              f"transactions the snapshot saw, {doubled} copied twice")
+    if not diff.ok:
+        detail += "; " + diff.report().replace("\n", " | ")
+    return Promise("backfill exact", ok, detail)

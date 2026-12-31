@@ -151,3 +151,27 @@ func TestSplitRekeyAndCounts(t *testing.T) {
 		t.Fatal("schema id must change with the columns")
 	}
 }
+
+func TestFileSinkRemembersCompletedSnapshots(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "changes.jsonl")
+	s, _ := OpenFileSink(path)
+	if done, _ := s.SnapshotDone("a"); done {
+		t.Fatal("no snapshot yet")
+	}
+	s.Write(&Txn{End: 10, Changes: []Change{{Table: "orders", Op: "snapshot"}}})
+	s.Flush()
+	if err := s.MarkSnapshot(&SnapshotMark{Slot: "a", ConsistentPoint: "0/A"}); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	s, _ = OpenFileSink(path)
+	if done, _ := s.SnapshotDone("a"); !done {
+		t.Fatal("marker lost across a restart")
+	}
+	if done, _ := s.SnapshotDone("b"); done {
+		t.Fatal("marker is per slot")
+	}
+	if s.Last() != 10 {
+		t.Fatalf("Last %d, want 10", s.Last())
+	}
+}

@@ -57,6 +57,8 @@ jobs:
         run: FRESH=1 LAKESHORE=lakeshore ./scripts/capture-crash.sh
       - name: capture into kafka through kills and a broker restart
         run: FRESH=1 LAKESHORE=lakeshore ./scripts/kafka-crash.sh
+      - name: backfill an existing database while writes continue, with capture dying mid snapshot
+        run: FRESH=1 LAKESHORE=lakeshore ./scripts/backfill.sh
       - name: chaos, a new seed every run (rerun locally with lakeshore chaos --seeds N)
         run: lakeshore chaos --seeds $(( ${{ github.run_number }} % 1000 )) --seconds 45
       - name: dashboard for this run
